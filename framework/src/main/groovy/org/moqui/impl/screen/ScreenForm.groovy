@@ -2339,16 +2339,41 @@ class ScreenForm {
                 isByUserId:(userOnlyFlfIdSet?.contains(formListFindId) ? "true" : "false")]
     }
 
-    static String processFormSavedFind(ExecutionContextImpl ec) {
+    /** Is the saved find associated with the user, directly or through a group the user is in? */
+    static boolean isFormListFindForUser(String formListFindId, ExecutionContextImpl ec) {
+        long userCount = ec.entity.find("moqui.screen.form.FormListFindUser").condition("userId", ec.userFacade.userId)
+                .condition("formListFindId", formListFindId).useCache(false).disableAuthz().count()
+        if (userCount > 0L) return true
+        long groupCount = ec.entity.find("moqui.screen.form.FormListFindUserGroup")
+                .condition("userGroupId", EntityCondition.IN, ec.userFacade.getUserGroupIdSet())
+                .condition("formListFindId", formListFindId).useCache(false).disableAuthz().count()
+        return groupCount > 0L
+    }
+
+    /** Get the form for a location from request parameters, null if there is none. It is a form on the screen the transition
+     * is on (including forms from a section-include). When a section-include has a dynamic location the form may not be on
+     * the screen yet, so a form on a component screen is also found. Screens in other locations are never loaded here. */
+    protected static ScreenForm getRequestedForm(String formLocation, String screenLocation, String formName,
+                                                 ScreenDefinition parentScreen, ExecutionContextImpl ec) {
+        ScreenForm parentForm = parentScreen.formByName.get(formName)
+        if (parentForm != null && formLocation.equals(parentForm.location)) return parentForm
+
+        if (!screenLocation.startsWith("component://") || screenLocation.contains("..")) return null
+        ScreenForm screenForm = ec.screenFacade.getScreenDefinition(screenLocation)?.formByName?.get(formName)
+        return screenForm != null && formLocation.equals(screenForm.location) ? screenForm : null
+    }
+
+    static String processFormSavedFind(ExecutionContextImpl ec, ScreenDefinition parentScreen) {
+        if (!ec.userFacade.userId) { ec.messageFacade.addError("No user logged in, cannot process saved find"); return null }
         // disable authz to allow saved finds for users with view only authz
         ec.artifactExecutionFacade.disableAuthz()
         try {
-            return processFormSavedFindInternal(ec)
+            return processFormSavedFindInternal(ec, parentScreen)
         } finally {
             ec.artifactExecutionFacade.enableAuthz()
         }
     }
-    static String processFormSavedFindInternal(ExecutionContextImpl ec) {
+    protected static String processFormSavedFindInternal(ExecutionContextImpl ec, ScreenDefinition parentScreen) {
         String userId = ec.userFacade.userId
         ContextStack cs = ec.contextStack
 
@@ -2362,6 +2387,10 @@ class ScreenForm {
             // delete FormListFindUserDefault that reference this formListFindId for this user
             ec.entity.find("moqui.screen.form.FormListFindUserDefault").condition("userId", userId)
                     .condition("formListFindId", formListFindId).deleteAll()
+
+            // delete schedules this user has for the find, otherwise it keeps sending and the find can't be deleted
+            deleteFormListFindSchedules(ec.entity.find("moqui.screen.ScreenScheduled")
+                    .condition("formListFindId", formListFindId).condition("userId", userId).useCache(false).list(), ec)
 
             // delete FormListFindUser record; if there are no other FormListFindUser records or FormListFindUserGroup
             //     records, delete the FormListFind
@@ -2377,6 +2406,11 @@ class ScreenForm {
                 long groupCount = ec.entity.find("moqui.screen.form.FormListFindUserGroup")
                         .condition("formListFindId", formListFindId).useCache(false).count()
                 if (groupCount == 0L) {
+                    // nobody has the find any more, but other users that did through a group may still refer to it
+                    deleteFormListFindSchedules(ec.entity.find("moqui.screen.ScreenScheduled")
+                            .condition("formListFindId", formListFindId).useCache(false).list(), ec)
+                    ec.entity.find("moqui.screen.form.FormListFindUserDefault")
+                            .condition("formListFindId", formListFindId).deleteAll()
                     ec.entity.find("moqui.screen.form.FormListFindField")
                             .condition("formListFindId", formListFindId).deleteAll()
                     ec.entity.find("moqui.screen.form.FormListFind")
@@ -2388,7 +2422,7 @@ class ScreenForm {
 
         if (cs.containsKey("ScheduleFind")) {
             if (flf == null) { ec.messageFacade.addError("Saved find with ID ${formListFindId} not found, not scheduling"); return null }
-            if (!userId) { ec.messageFacade.addError("No user logged in, not scheduling saved find with ID ${formListFindId}"); return formListFindId }
+            if (!isFormListFindForUser(formListFindId, ec)) { ec.messageFacade.addError("You are not associated with Saved Find ${formListFindId}, not scheduling"); return null }
 
             String renderMode = (String) cs.getByString("renderMode") ?: "csv"
             String screenPath = (String) cs.getByString("screenPath")
@@ -2397,6 +2431,7 @@ class ScreenForm {
             if (!screenPath) { ec.messageFacade.addError("Screen Path not specified, not scheduling saved find with ID ${formListFindId}"); return formListFindId }
             if (!cronSelected) { ec.messageFacade.addError("Cron Schedule not specified, not scheduling saved find with ID ${formListFindId}"); return formListFindId }
 
+            // NOTE: description is user input, render#ScheduledScreen only replaces the date in this and does not expand it
             String emailSubject = flf.getString("description") + ' ${ec.l10n.format(ec.user.nowTimestamp, null)}'
 
             Map<String, Object> screenScheduledMap = [screenPath:screenPath, formListFindId:formListFindId, renderMode:renderMode,
@@ -2439,13 +2474,13 @@ class ScreenForm {
         if (lastDollarIndex < 0) { ec.message.addError("Form location invalid, cannot process saved find"); return null; }
         String formName = formLocationTemp.substring(lastDollarIndex + 1)
 
-        ScreenDefinition screenDef = ec.screenFacade.getScreenDefinition(screenLocation)
-        if (screenDef == null) { ec.message.addError("Screen not found at ${screenLocation}, cannot process saved find"); return null; }
+        ScreenForm screenForm = getRequestedForm(formLocationTemp, screenLocation, formName, parentScreen, ec)
+        if (screenForm == null) { ec.message.addError("Form location invalid, cannot process saved find"); return null; }
 
         // MakeDefault needs the screenLocation, do here just after validated
         if (cs.containsKey("MakeDefault")) {
             if (flf == null) { ec.messageFacade.addError("Saved find with ID ${formListFindId} not found, not making default"); return null }
-            // FUTURE: consider some sort of check to make sure associated with user or a group user is in? is it a big deal?
+            if (!isFormListFindForUser(formListFindId, ec)) { ec.messageFacade.addError("You are not associated with Saved Find ${formListFindId}, not making default"); return null }
 
             EntityValue curUserDefault = ec.entityFacade.find("moqui.screen.form.FormListFindUserDefault")
                     .condition("userId", userId).condition("screenLocation", screenLocation).one()
@@ -2460,8 +2495,6 @@ class ScreenForm {
             return null
         }
 
-        ScreenForm screenForm = screenDef.getForm(formName)
-        if (screenForm == null) { ec.message.addError("Form ${formName} not found in screen at ${screenLocation}, cannot process saved find"); return null; }
         FormInstance formInstance = screenForm.getFormInstance()
 
         String formConfigId = formInstance.getUserActiveFormConfigId(ec)
@@ -2558,8 +2591,17 @@ class ScreenForm {
         return formListFindId
     }
 
+    protected static void deleteFormListFindSchedules(EntityList screenScheduledList, ExecutionContextImpl ec) {
+        for (EntityValue screenScheduled in screenScheduledList) {
+            ec.entity.find("moqui.screen.ScreenScheduledLock")
+                    .condition("screenScheduledId", screenScheduled.screenScheduledId).deleteAll()
+            screenScheduled.delete()
+        }
+    }
+
     static void saveFormConfig(ExecutionContextImpl ec) {
         String userId = ec.userFacade.userId
+        if (!userId) { ec.messageFacade.addError("No user logged in, cannot save form configuration"); return; }
         ContextStack cs = ec.contextStack
         String formLocation = cs.get("formLocation")
         if (!formLocation) { ec.messageFacade.addError("No form location specified, cannot save form configuration"); return; }
@@ -2612,6 +2654,12 @@ class ScreenForm {
                         .condition("formConfigId", formConfigId).useCache(false).count()
                 if (groupCount > 0) formConfigId = null
             }
+            // formConfigId may be a request parameter, only change it if it is for this user
+            if (formConfigId) {
+                long thisUserCount = ec.entity.find(configTypeEnumId != null ? "moqui.screen.form.FormConfigUserType" : "moqui.screen.form.FormConfigUser")
+                        .condition("formConfigId", formConfigId).condition("userId", userId).useCache(false).count()
+                if (thisUserCount == 0L) formConfigId = null
+            }
         }
 
         // clear out existing records
@@ -2644,10 +2692,10 @@ class ScreenForm {
                     .parameters([userId:userId, formLocation:formLocation, description:"For user ${userId}"]).call()
             formConfigId = createResult.formConfigId
             if (configTypeEnumId != null) {
-                ec.service.sync().name("create#moqui.screen.form.FormConfigUserType")
+                ec.service.sync().name("store#moqui.screen.form.FormConfigUserType")
                         .parameters([formConfigId:formConfigId, userId:userId, formLocation:formLocation, configTypeEnumId:configTypeEnumId]).call()
             } else {
-                ec.service.sync().name("create#moqui.screen.form.FormConfigUser")
+                ec.service.sync().name("store#moqui.screen.form.FormConfigUser")
                         .parameters([formConfigId:formConfigId, userId:userId, formLocation:formLocation]).call()
             }
         }

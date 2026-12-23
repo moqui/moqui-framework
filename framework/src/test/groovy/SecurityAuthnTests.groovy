@@ -579,4 +579,163 @@ class SecurityAuthnTests extends Specification {
         ec.message.clearAll()
     }
 
+    static Map userRow(ExecutionContext ec, String username) {
+        Map row = null
+        SecurityTestSupport.withAuthzDisabled(ec) {
+            row = ec.entity.find("moqui.security.UserAccount").condition("username", username).useCache(false).one()?.getMap()
+        }
+        return row
+    }
+    static String createTestUser(ExecutionContext ec, String username, String password, Map extra = [:]) {
+        ec.message.clearAll()
+        return ec.service.sync().name("org.moqui.impl.UserServices.create#UserAccount")
+                .parameters([username: username, newPassword: password, newPasswordVerify: password,
+                             userFullName: username, emailAddress: username + "@example.com"] + extra)
+                .disableAuthz().call()?.userId
+    }
+
+    def "a permanently disabled account stays disabled"() {
+        given:
+        String uname = "sec.dis." + System.currentTimeMillis()
+        String userId = createTestUser(ec, uname, "SecDis1!!")
+        SecurityTestSupport.login(ec, SecurityTestSupport.ALL_USERNAME, SecurityTestSupport.ALL_PASSWORD)
+        ec.service.sync().name("org.moqui.impl.UserServices.disable#UserAccount").parameters([userId: userId]).disableAuthz().call()
+        SecurityTestSupport.logout(ec)
+        when: "failed logins past the limit"
+        for (int i = 0; i < maxFailures + 2; i++) { ec.message.clearAll(); ec.user.loginUser(uname, "definitely-wrong-password") }
+        Map afterFailures = userRow(ec, uname)
+        and: "a password change by the user"
+        ec.message.clearAll()
+        Map changeOut = ec.service.sync().name("org.moqui.impl.UserServices.update#Password")
+                .parameters([username: uname, oldPassword: "SecDis1!!", newPassword: "SecDis2!!", newPasswordVerify: "SecDis2!!"]).call()
+        String changeMsg = ((ec.message.publicMessages ?: []) + (ec.message.messages ?: [])).join("\n")
+        Map afterChange = userRow(ec, uname)
+        and: "a password set by an admin"
+        ec.message.clearAll()
+        ec.service.sync().name("org.moqui.impl.UserServices.update#PasswordInternal")
+                .parameters([userId: userId, newPassword: "SecDis3!!", newPasswordVerify: "SecDis3!!"]).disableAuthz().call()
+        Map afterAdmin = userRow(ec, uname)
+        then:
+        afterFailures.successiveFailedLogins > maxFailures
+        afterFailures.disabled == "Y"
+        afterFailures.disabledDateTime == null
+        !changeOut?.updateSuccessful
+        changeMsg.contains("Password could not be updated with the information provided.")
+        afterChange.currentPassword == afterFailures.currentPassword
+        afterChange.disabled == "Y"
+        afterAdmin.currentPassword != afterChange.currentPassword
+        afterAdmin.disabled == "Y"
+        cleanup:
+        ec.message.clearAll()
+    }
+
+    def "a password change ends the disable after failed logins once its window is over"() {
+        given:
+        String uname = "sec.win." + System.currentTimeMillis()
+        String userId = createTestUser(ec, uname, "SecWin1!!")
+        Map change = [username: uname, oldPassword: "SecWin1!!", newPassword: "SecWin2!!", newPasswordVerify: "SecWin2!!"]
+        when:
+        for (int i = 0; i < maxFailures + 1; i++) { ec.message.clearAll(); ec.user.loginUser(uname, "definitely-wrong-password") }
+        ec.message.clearAll()
+        Map lockedOut = ec.service.sync().name("org.moqui.impl.UserServices.update#Password").parameters(change).call()
+        ec.message.clearAll()
+        ec.service.sync().name("update#moqui.security.UserAccount").parameters([userId: userId,
+                disabledDateTime: new java.sql.Timestamp(System.currentTimeMillis() - ((disableMinutes + 1L) * 60000L))]).disableAuthz().call()
+        Map afterOut = ec.service.sync().name("org.moqui.impl.UserServices.update#Password").parameters(change).call()
+        Map after = userRow(ec, uname)
+        then:
+        !lockedOut?.updateSuccessful
+        afterOut?.updateSuccessful
+        after.disabled == "N"
+        after.disabledDateTime == null
+        cleanup:
+        ec.message.clearAll()
+    }
+
+    def "reset Password leaves requirePasswordChange as it is"() {
+        given:
+        long now = System.currentTimeMillis()
+        createTestUser(ec, "sec.rpc.y." + now, "SecRpc1!!", [requirePasswordChange: "Y"])
+        createTestUser(ec, "sec.rpc.n." + now, "SecRpc1!!")
+        when:
+        for (String uname in ["sec.rpc.y." + now, "sec.rpc.n." + now]) {
+            ec.message.clearAll()
+            ec.service.sync().name("org.moqui.impl.UserServices.reset#Password").parameters([username: uname]).disableAuthz().call()
+        }
+        Map rowY = userRow(ec, "sec.rpc.y." + now)
+        Map rowN = userRow(ec, "sec.rpc.n." + now)
+        then:
+        rowY.resetPassword && rowN.resetPassword
+        rowY.requirePasswordChange == "Y"
+        rowN.requirePasswordChange == "N"
+        cleanup:
+        ec.message.clearAll()
+    }
+
+    def "a second factor code takes the place of the old password after the login password was verified"() {
+        given:
+        String uname = "sec.mfc." + System.currentTimeMillis()
+        String userId = createTestUser(ec, uname, "SecMfc1!!")
+        def ecfi = ((org.moqui.impl.context.ExecutionContextImpl) ec).ecfi
+        SecurityTestSupport.withAuthzDisabled(ec) {
+            for (String code in ["11112222", "33334444"])
+                ec.entity.makeValue("moqui.security.UserAuthcFactor").setAll([userId: userId, factorTypeEnumId: "UafSingleUse",
+                        factorOption: ecfi.getSimpleHash(code, "SaltySalt"), fromDate: ec.user.nowTimestamp])
+                        .setSequencedIdPrimary().create()
+        }
+        def stub = new org.moqui.impl.screen.WebFacadeStub(ecfi, [:], [:], "post")
+        ((org.moqui.impl.context.ExecutionContextImpl) ec).setWebFacade(stub)
+        Map change = [username: uname, newPassword: "SecMfc2!!", newPasswordVerify: "SecMfc2!!"]
+        when: "nobody is pre-authenticated so the old password is needed"
+        ec.message.clearAll()
+        Map notPreOut = ec.service.sync().name("org.moqui.impl.UserServices.update#Password")
+                .parameters(change + [oldPassword: "definitely-wrong-password", code: "11112222"]).call()
+        and: "the login password was verified"
+        ec.message.clearAll()
+        ec.user.loginUser(uname, "SecMfc1!!")
+        String preUser = stub.sessionAttributes.moquiPreAuthcUsername
+        ec.message.clearAll()
+        Map preOut = ec.service.sync().name("org.moqui.impl.UserServices.update#Password")
+                .parameters(change + [oldPassword: "ignored", code: "33334444"]).call()
+        then:
+        !notPreOut?.updateSuccessful
+        preUser == uname
+        preOut?.updateSuccessful
+        cleanup:
+        SecurityTestSupport.logout(ec)
+        stub.sessionAttributes.clear()
+        ec.message.clearAll()
+    }
+
+    def "invalid second factor codes for a login count as failed logins"() {
+        given:
+        String uname = "sec.mfn." + System.currentTimeMillis()
+        String userId = createTestUser(ec, uname, "SecMfn1!!")
+        SecurityTestSupport.withAuthzDisabled(ec) {
+            ec.entity.makeValue("moqui.security.UserAuthcFactor").setAll([userId: userId, factorTypeEnumId: "UafSingleUse",
+                    factorOption: ((org.moqui.impl.context.ExecutionContextImpl) ec).ecfi.getSimpleHash("55556666", "SaltySalt"),
+                    fromDate: ec.user.nowTimestamp]).setSequencedIdPrimary().create()
+        }
+        Closure validate = { Map parms -> ec.message.clearAll()
+            return ec.service.sync().name("org.moqui.impl.UserServices.validate#UserAuthcFactorCode")
+                    .parameters([userId: userId] + parms).disableAuthz().call() }
+        SecurityTestSupport.login(ec, SecurityTestSupport.ALL_USERNAME, SecurityTestSupport.ALL_PASSWORD)
+        when: "verifying a new factor does not count"
+        validate([code: "000000"])
+        int afterVerify = (userRow(ec, uname).successiveFailedLogins ?: 0) as int
+        and: "a login code does"
+        for (int i = 0; i < maxFailures + 1; i++) validate([code: "000000", countFailure: true])
+        Map afterCodes = userRow(ec, uname)
+        Map whileDisabled = validate([code: "55556666", countFailure: true])
+        ec.service.sync().name("org.moqui.impl.UserServices.enable#UserAccount").parameters([userId: userId]).disableAuthz().call()
+        Map afterEnable = validate([code: "55556666", countFailure: true])
+        then:
+        afterVerify == 0
+        afterCodes.successiveFailedLogins == maxFailures + 1
+        afterCodes.disabled == "Y"
+        !whileDisabled?.verified
+        afterEnable?.verified
+        cleanup:
+        ec.message.clearAll()
+    }
 }

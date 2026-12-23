@@ -44,7 +44,7 @@ System/Security screens still administer users and groups, but membership in `us
 ### Cross-cutting controls (assume unless a row says otherwise)
 
 - CSRF: non-GET screen transitions require the session token (`moquiSessionToken` / `X-CSRF-Token`) unless `require-session-token="false"`. `webapp_require_session_token` defaults true.
-- Login throttle: `user-facade.login` `max-failures="3"` disables the account for `disable-minutes="5"` after consecutive failures (re-enabled after that window); not a substitute for WAF-level throttling of the login endpoint.
+- Login throttle: `user-facade.login` `max-failures="3"` disables the account for `disable-minutes="5"` after consecutive failures (re-enabled after that window); invalid second factor codes count too, and an account disabled by an admin stays disabled; not a substitute for WAF-level throttling of the login endpoint.
 - Tarpit: screens, transitions, and services on; entities off. Per-user velocity, not a flood WAF. Demo data adds an example ALL_SCREENS tarpit (120 hits / 60s).
 - HTML: `parameter.@allow-html` is `none` by default; `safe` cleans with Jsoup (`Safelist.relaxed()`); `any` is unconstrained.
 - Uploads: Commons FileUpload to `runtime/tmp`; `upload-executable-allow` defaults false (`WebUtilities.isExecutable`: PE/ELF/class/Mach-O magic and `#!` shebang; ZIP/JAR is not treated as executable).
@@ -170,7 +170,7 @@ Framework services with `allow-remote="true"` (not a complete ecosystem list): `
 | **Outbound SMTP** | if `EmailServer` configured | client | — | `allowedToDomains` on `EmailServer` (recipients). Connect host: `email_allowed_hosts` in `MoquiDefaultConf.xml` (empty = any host). Body from email screens/templates. |
 | **OpenSearch / Elasticsearch** | client `http://127.0.0.1:9200`; `MoquiStart` may launch `runtime/opensearch` | cluster HTTP | keep private; `/elastic` is the Moqui-side HTTP exposure |
 | **JDBC** | configured datasource | — | never on a public interface |
-| **Scheduled jobs** | check every `scheduled_job_check_time` seconds (default 60; `0` disables) | internal | service authz as the job user | Seed jobs: cleanup and `render#ScheduledScreens` **running**; EntitySync all, SystemMessage send/consume, poll email, search delete **paused**. Jobs can call powerful services. |
+| **Scheduled jobs** | check every `scheduled_job_check_time` seconds (default 60; `0` disables) | internal | service authz as the job user | Seed jobs: cleanup and `render#ScheduledScreens` **running**; EntitySync all, SystemMessage send/consume, poll email, search delete **paused**. Jobs can call powerful services. A saved find scheduled by a user is rendered with the authorization of that user. |
 | **EntitySync** put/get | `allow-remote="true"` | JSON-RPC and `/rest/s1/moqui/entity/syncs/data/*` | `EntitySyncServices` group: `ADMIN` in seed | Replication ingest is a write surface. Identity-admin and secret-config entities are not stored (this is not the identity-admin UI). |
 | **Worker thread pool** | on | internal | — | Not a network listener. |
 

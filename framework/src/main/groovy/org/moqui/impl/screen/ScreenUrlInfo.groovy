@@ -139,7 +139,7 @@ class ScreenUrlInfo {
         if (cached != null) return cached
 
         ScreenUrlInfo newSui = new ScreenUrlInfo(sfi, rootSd, fromScreenDef, fpnl, subscreenPath, lastStandalone)
-        screenUrlCache.put(cacheKey, newSui)
+        if (newSui.isCacheable(cacheKey)) screenUrlCache.put(cacheKey, newSui)
         return newSui
     }
 
@@ -161,7 +161,7 @@ class ScreenUrlInfo {
         if (cached != null) return cached
 
         ScreenUrlInfo newSui = new ScreenUrlInfo(sri.sfi, rootSd, fromSd, fromPathList, subscreenPath, lastStandalone)
-        if (newSui.reusable) screenUrlCache.put(cacheKey, newSui)
+        if (newSui.isCacheable(cacheKey)) screenUrlCache.put(cacheKey, newSui)
         return newSui
     }
 
@@ -174,6 +174,16 @@ class ScreenUrlInfo {
         ArrayList<String> screenPath = WebFacadeImpl.getPathInfoList(request)
         return getScreenUrlInfo(sfi, rootScreenDef, rootScreenDef, screenPath, null, 0)
 
+    }
+
+    /** The longest key kept in the screen.url cache */
+    final static int maxCacheKeyLength = 1000
+    /** Keep only what other requests will ask for again: a path that exists, with no extra path (the parameters after a
+     * transition are different for each request) unless it is a file under the screen, and a key that is not very long. A
+     * request path gets here before authentication, so the cache should not grow with whatever is requested. */
+    protected boolean isCacheable(String cacheKey) {
+        if (!reusable || !targetExists || cacheKey.length() > maxCacheKeyLength) return false
+        return fileResourceRef != null || extraPathNameList == null || extraPathNameList.isEmpty()
     }
 
     final static char slashChar = (char) '/'
@@ -871,8 +881,10 @@ class ScreenUrlInfo {
             if (inlineParameters != null && pathParmString.length() > 0) {
                 List<String> nameValuePairs = pathParmString.replaceAll("&amp;", "&").split("&") as List
                 for (String nameValuePair in nameValuePairs) {
-                    String[] nameValue = nameValuePair.substring(0).split("=")
-                    if (nameValue.length == 2) inlineParameters.put(nameValue[0], URLDecoder.decode(nameValue[1], "UTF-8"))
+                    // split on the first '=' only, the value may be empty or have '=' in it
+                    int equalsIdx = nameValuePair.indexOf("=")
+                    if (equalsIdx > 0) inlineParameters.put(nameValuePair.substring(0, equalsIdx),
+                            URLDecoder.decode(nameValuePair.substring(equalsIdx + 1), "UTF-8"))
                 }
             }
 
@@ -931,8 +943,9 @@ class ScreenUrlInfo {
             // if it has a tilde it is a parameter, so skip it but remember it
             if (pathName.startsWith("~")) {
                 if (inlineParameters != null) {
-                    String[] nameValue = pathName.substring(1).split("=")
-                    if (nameValue.length == 2) inlineParameters.put(nameValue[0], URLDecoder.decode(nameValue[1], "UTF-8"))
+                    int equalsIdx = pathName.indexOf("=")
+                    if (equalsIdx > 1) inlineParameters.put(pathName.substring(1, equalsIdx),
+                            URLDecoder.decode(pathName.substring(equalsIdx + 1), "UTF-8"))
                 }
                 continue
             }

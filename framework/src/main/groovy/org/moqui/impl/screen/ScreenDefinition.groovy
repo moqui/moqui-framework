@@ -1105,9 +1105,12 @@ class ScreenDefinition {
         FormSelectColumnsTransitionItem(ScreenDefinition parentScreen) {
             super(parentScreen)
             name = "formSelectColumns"; method = "any"; location = "${parentScreen.location}.transition\$${name}"
-            transitionNode = null; beginTransaction = true; readOnly = false; requireSessionToken = false
+            transitionNode = null; beginTransaction = true; readOnly = false; requireSessionToken = true
             defaultResponse = new ResponseItem(new MNode("default-response", [type:"none"]), this, parentScreen)
         }
+
+        /** Writes data, so has the same request checks as a transition with actions */
+        @Override boolean hasActionsOrSingleService() { return true }
 
         ResponseItem run(ScreenRenderImpl sri) {
             ScreenForm.saveFormConfig(sri.ec)
@@ -1127,13 +1130,16 @@ class ScreenDefinition {
         FormSavedFindsTransitionItem(ScreenDefinition parentScreen) {
             super(parentScreen)
             name = "formSaveFind"; method = "any"; location = "${parentScreen.location}.transition\$${name}"
-            transitionNode = null; beginTransaction = true; readOnly = false; requireSessionToken = false
+            transitionNode = null; beginTransaction = true; readOnly = false; requireSessionToken = true
             defaultResponse = new ResponseItem(new MNode("default-response", [url:"."]), this, parentScreen)
             noneResponse = new ResponseItem(new MNode("default-response", [type:"none"]), this, parentScreen)
         }
 
+        /** Writes data, so has the same request checks as a transition with actions */
+        @Override boolean hasActionsOrSingleService() { return true }
+
         ResponseItem run(ScreenRenderImpl sri) {
-            String formListFindId = ScreenForm.processFormSavedFind(sri.ec)
+            String formListFindId = ScreenForm.processFormSavedFind(sri.ec, parentScreen)
 
             if (formListFindId == null || sri.response == null) return defaultResponse
 
