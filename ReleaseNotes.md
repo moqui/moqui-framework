@@ -309,6 +309,24 @@ and clarifies security details that have been more scattered and less formal.
 - `send#SystemMessageRest` signs `SmatHmacSha256` and `SmatHmacSha256Timestamp`.
   `/rest/sm` returns JSON `{systemMessageIdList:[...]}` so send can store
   `remoteMessageId`. `SmatNone` is real no-auth ingest (`loginAnonymousIfNoUser`).
+- Accounts: `disable#UserAccount` stays in effect through failed logins and
+  password changes, until an admin enables the account. A password change does
+  not end the disabled window after failed logins early. Invalid second factor
+  codes count as failed logins.
+- `reset#Password` no longer changes `requirePasswordChange`, so
+  `password.@email-require-change` is not used any more (a reset password can
+  only be used to change the password).
+- Saved finds and selected columns: the `formSaveFind` and `formSelectColumns`
+  transitions need a user and the session token, like other transitions that
+  write data. Custom form-list macros should include `moquiSessionToken`. A user
+  can schedule or make default only a find they have. Deleting a find deletes
+  its schedules.
+- A saved find scheduled by a user is rendered with that user's authorization,
+  and is not sent if they may not view the screen or can't login (disabled
+  account, expired password). The log has a warning for each one.
+- URL parameter values in screen links may be empty or contain `=`.
+- The `screen.url` and `screen.find.path` caches have a size limit (`max-elements`),
+  and `screen.url` keeps only paths that exist and have no extra path elements.
 - Data Import remote `location=` (http/https/ftp) is refused when
   `instance_purpose` is production.
 - Artifact tarpit hit windows use milliseconds (`maxHitsDuration` seconds).

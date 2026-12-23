@@ -120,6 +120,11 @@ The two runners cannot share the database at the same time (Moqui locks `btm2.tl
 | `ScreenTest` `WebFacadeStub` session token matches the CSRF fixture token (positive-control guard) | A01 | `SecurityMisconfigTests` | N/A |
 | DataSnapshot download/delete/import reject `..` / `/` in `filename` / `zipFilename`; VIEW-only cannot download (`authz-action="update"`) | A01 | `SecurityIntegrityTests` (import service) | `test_a01_more.py` |
 | `/fop` `filename` with a quote does not split `Content-Disposition`; `contentType` is PDF/PS only | A03 | N/A | `test_a01_more.py` |
+| Permanently disabled account stays disabled after failed logins and password changes | A07 | `SecurityAuthnTests` | N/A |
+| Second factor code replaces the old password only for the pre-authenticated account; invalid login codes count as failed logins | A07 | `SecurityAuthnTests` | N/A |
+| Saved find and column transitions need a user and the session token, and use only the user's own records | A01 | `SavedFindTests` | `test_saved_find.py` |
+| Scheduled saved find renders with the authorization of its user | A01 | `SavedFindTests` | N/A |
+| Caches keyed by request paths have a size limit | A02 | `SavedFindTests` | N/A |
 | `hasLoggedOut` is set on logout | A07 | `SecurityAuthnTests` | N/A |
 | `POST /rest/login` failed credentials are 401 with the generic public text | A10 | N/A | `test_a07_more.py` |
 | Login `returnTo` with a mismatched `Host` header does not redirect off-site; CR/LF in a path is rejected | A01 | `SecurityMisconfigTests` | `test_a01_redirect.py` |

@@ -176,13 +176,15 @@
 
         <cache name="screen.location" value-type="org.moqui.impl.screen.ScreenDefinition"/>
         <cache name="screen.location.perm" value-type="org.moqui.impl.screen.ScreenDefinition"/>
-        <cache name="screen.url" value-type="org.moqui.impl.screen.ScreenUrlInfo"/>
+        <!-- the keys of these two have paths from requests and links, so they need a limit -->
+        <cache name="screen.url" max-elements="20000" eviction-strategy="least-frequently-used"
+                value-type="org.moqui.impl.screen.ScreenUrlInfo"/>
         <cache name="screen.info" value-type="List"/>
         <cache name="screen.info.ref.rev" value-type="Set"/>
         <cache name="screen.template.mode" value-type="freemarker.template.Template"/>
         <cache name="screen.template.location" value-type="freemarker.template.Template"/>
         <cache name="widget.template.location" value-type="MNode"/>
-        <cache name="screen.find.path" value-type="ArrayList"/>
+        <cache name="screen.find.path" max-elements="5000" eviction-strategy="least-frequently-used" value-type="ArrayList"/>
         <cache name="screen.form.db.node" value-type="MNode"/>
 
         <cache name="resource.xml-actions.location" value-type="org.moqui.impl.actions.XmlAction"/>

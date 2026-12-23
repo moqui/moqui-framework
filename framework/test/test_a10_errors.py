@@ -1,4 +1,5 @@
 """A10 Mishandling of Exceptional Conditions — anonymous error pages."""
+import pytest
 
 
 def test_unauthorized_error_page_html_has_no_script_tag(http, base_url, require_server):
@@ -6,6 +7,15 @@ def test_unauthorized_error_page_html_has_no_script_tag(http, base_url, require_
     r = http.get(base_url + "/error/Unauthorized", timeout=10, headers={"Accept": "text/html"})
     body = r.text or ""
     assert "<script>" not in body.lower()
+
+
+@pytest.mark.parametrize("page", ["Forbidden", "InternalError", "NotFound", "TooMany", "Unauthorized"])
+def test_error_page_writes_code_and_message_as_text(http, base_url, require_server, page):
+    r = http.get(base_url + "/error/" + page, params={"errorCode": "4&4", "errorMessage": "this & that"},
+                 timeout=10, headers={"Accept": "text/html"})
+    body = r.text or ""
+    assert "(4&amp;4)</h1>" in body
+    assert "this &amp; that" in body
 
 
 def test_rest_unauth_html_error_has_no_script_or_stack(http, base_url, require_server):

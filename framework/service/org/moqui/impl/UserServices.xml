@@ -133,8 +133,10 @@ along with this software (see the LICENSE.md file). If not, see
                  from="userAccount.successiveFailedLogins ? userAccount.successiveFailedLogins + 1 : 1"/>
             <set field="maxFailures" from="(ec.ecfi.confXmlRoot.first('user-facade').first('login').attribute('max-failures') ?: 3) as Integer"/>
             <!-- if successiveFailedLogins is greater than max in conf then disable account;
-                 refresh disabledDateTime even when already disabled so the window restarts -->
-            <if condition="userAccount.successiveFailedLogins > maxFailures">
+                 refresh disabledDateTime even when already disabled so the window restarts; when disabled with no
+                 disabledDateTime it is permanent (see disable#UserAccount), leave as-is so it doesn't become temporary -->
+            <if condition="userAccount.successiveFailedLogins > maxFailures &amp;&amp;
+                    (userAccount.disabled != 'Y' || userAccount.disabledDateTime)">
                 <set field="userAccount.disabled" value="Y"/>
                 <set field="userAccount.disabledDateTime" from="ec.user.nowTimestamp"/>
             </if>
@@ -183,6 +185,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <if condition="ec.user.userId &amp;&amp; userId != ec.user.userId">
                     <return message="Cannot update the password of another user without password admin permission" public="true" type="danger"/></if>
 
+                <!-- a password change makes the account usable, so only a password admin can do it for a disabled or terminated account -->
+                <service-call name="org.moqui.impl.UserServices.check#UserAccountEnabled" in-map="[userId:userId]" out-map="checkEnabledOut"/>
+                <if condition="!checkEnabledOut?.enabled">
+                    <log level="warn" message="Password change refused for userId ${userId}, account is disabled or terminated"/>
+                    <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
+
                 <!--
                 - if code verified and pre-auth don't require oldPassword
                 - if oldPassword and code check oldPassword first, if wrong don't want to check code (might use up single use code)
@@ -194,11 +202,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <set field="codeVerified" from="false"/>
                 <if condition="secondFactorRequired">
                     <!-- NOTE: don't check for missing code here, do that after oldPassword verify so if it verifies we can pre-auth -->
-                    <!-- if pre-auth and code specified check code first, otherwise check after oldPassword -->
-                    <if condition="ec.web?.sessionAttributes?.moquiPreAuthcUsername || ec.user.username">
+                    <!-- if pre-auth and code specified check code first, otherwise check after oldPassword; only when it is
+                        this account that is pre-auth'ed, ie the password for this account was already verified -->
+                    <if condition="ec.web?.sessionAttributes?.moquiPreAuthcUsername == username">
                         <service-call name="org.moqui.impl.UserServices.validate#UserAuthcFactorCode"
-                                in-map="[userId:userId, code:code]" out-map="validateCodeOut"/>
-                        <if condition="!validateCodeOut.verified">
+                                in-map="[userId:userId, code:code, countFailure:true]" out-map="validateCodeOut"/>
+                        <if condition="!validateCodeOut?.verified">
                             <return message="Authentication code not valid" public="true" type="danger"/></if>
                         <set field="codeVerified" from="true"/>
                     </if>
@@ -256,8 +265,8 @@ along with this software (see the LICENSE.md file). If not, see
                         </if>
 
                         <service-call name="org.moqui.impl.UserServices.validate#UserAuthcFactorCode"
-                                in-map="[userId:userId, code:code]" out-map="validateCodeOut"/>
-                        <if condition="!validateCodeOut.verified">
+                                in-map="[userId:userId, code:code, countFailure:true]" out-map="validateCodeOut"/>
+                        <if condition="!validateCodeOut?.verified">
                             <return message="Authentication code not valid" public="true" type="danger"/></if>
                     </if>
                 </if>
@@ -275,7 +284,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="newPassword" required="true"/>
             <parameter name="newPasswordVerify" required="true"/>
             <parameter name="requirePasswordChange" default-value="N"/>
-            <parameter name="disabled" default-value="N"/>
+            <parameter name="disabled"><description>If not specified an account disabled after failed logins is enabled
+                and a permanently disabled account is left disabled.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="passwordIssues" type="Boolean"/>
@@ -355,6 +365,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <entity-delete value-field="existingUserPasswordHistoryList.remove(0)"/>
             </while>
 
+            <if condition="!disabled">
+                <set field="disabled" from="userAccount.disabled == 'Y' &amp;&amp; !userAccount.disabledDateTime ? 'Y' : 'N'"/></if>
+
             <!-- encrypt password (using password.@encrypt-hash-type default SHA-256) and save -->
             <set field="salt" from="ec.ecfi.randomSalt"/>
             <service-call name="update#moqui.security.UserAccount">
@@ -368,11 +381,31 @@ along with this software (see the LICENSE.md file). If not, see
                 <field-map field-name="resetPassword" from="null"/>
                 <field-map field-name="resetPasswordSetDate" from="null"/>
                 <field-map field-name="disabled" from="disabled"/>
+                <field-map field-name="disabledDateTime" from="null"/>
             </service-call>
             <set field="updateSuccessful" from="true"/>
         </actions>
     </service>
 
+    <service verb="check" noun="UserAccountEnabled" authenticate="anonymous-all" allow-remote="false">
+        <description>Is the account usable now? Same rules as login: not permanently disabled, not in the disabled window
+            after failed logins, and not terminated.</description>
+        <in-parameters><parameter name="userId" required="true"/></in-parameters>
+        <out-parameters><parameter name="enabled" type="Boolean"/></out-parameters>
+        <actions>
+            <set field="enabled" from="false"/>
+            <entity-find-one entity-name="moqui.security.UserAccount" value-field="userAccount"/>
+            <if condition="userAccount == null"><return/></if>
+            <if condition="userAccount.terminateDate &amp;&amp; ec.user.nowTimestamp.after(userAccount.terminateDate)"><return/></if>
+            <if condition="userAccount.disabled == 'Y'">
+                <if condition="!userAccount.disabledDateTime"><return/></if>
+                <set field="disableMinutes" from="(ec.ecfi.confXmlRoot.first('user-facade').first('login').attribute('disable-minutes') ?: 30) as Integer"/>
+                <set field="reEnableTime" from="new java.sql.Timestamp(userAccount.disabledDateTime.time + (disableMinutes * 60000L))"/>
+                <if condition="reEnableTime.after(ec.user.nowTimestamp)"><return/></if>
+            </if>
+            <set field="enabled" from="true"/>
+        </actions>
+    </service>
     <service verb="enable" noun="UserAccount">
         <description>Enable a disabled account (set disabled=N, disabledDateTime=null, successiveFailedLogins=0)</description>
         <in-parameters><parameter name="userId" required="true"/></in-parameters>
@@ -429,10 +462,9 @@ along with this software (see the LICENSE.md file). If not, see
 
             <!-- reset the password to a random value -->
             <set field="resetPassword" from="getRandomString(12)"/>
-            <set field="passwordNode" from="ec.ecfi.confXmlRoot.first('user-facade').first('password')"/>
             <set field="userAccount.resetPassword" from="ec.ecfi.getSimpleHash(resetPassword, userAccount.passwordSalt, userAccount.passwordHashType, 'Y'.equals(userAccount.passwordBase64))"/>
             <set field="userAccount.resetPasswordSetDate" from="ec.user.nowTimestamp"/>
-            <set field="userAccount.requirePasswordChange" from="(passwordNode.attribute('email-require-change') == 'true') ? 'Y' : 'N'"/>
+            <!-- NOTE: leave requirePasswordChange as-is, anyone can request a reset and it can only be used to change the password -->
             <entity-update value-field="userAccount"/>
 
             <!-- send an email with the new password; template is always PASSWORD_RESET -->
@@ -577,15 +609,17 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="userAccount == null"><return error="true" message="User ${username} not found"/></if>
 
             <service-call name="org.moqui.impl.UserServices.validate#UserAuthcFactorCode"
-                    in-map="[userId:userAccount.userId, code:code]" out-map="context"/>
+                    in-map="[userId:userAccount.userId, code:code, countFailure:true]" out-map="context"/>
         </actions>
     </service>
     <service verb="validate" noun="UserAuthcFactorCode">
-        <!-- TODO: Limit the amount of attempts to validate authc code. Similar to Tarpit Locks. -->
         <description>Determine whether a user inputted code is valid based on the current UserAuthcFactor entries for that user.</description>
         <in-parameters>
             <parameter name="userId" required="true"/>
             <parameter name="code" required="true"/>
+            <parameter name="countFailure" type="Boolean" default="false"><description>Set to true for a code used to login
+                or change a password: an invalid code counts as a failed login, and no code is valid while the account is
+                disabled. Not needed for a user verifying a new factor of their own.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="verified" type="Boolean"/>
@@ -593,6 +627,14 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions>
             <set field="verified" from="false"/>
+            <if condition="countFailure">
+                <service-call name="org.moqui.impl.UserServices.check#UserAccountEnabled" in-map="[userId:userId]" out-map="checkEnabledOut"/>
+                <if condition="!checkEnabledOut?.enabled">
+                    <service-call name="org.moqui.impl.UserServices.increment#UserAccountFailedLogins"
+                            in-map="[userId:userId]" transaction="force-new"/>
+                    <return/>
+                </if>
+            </if>
 
             <!-- This is the setup script for verifying TOTP codes with the samstevens library. -->
             <script>
@@ -630,6 +672,10 @@ along with this software (see the LICENSE.md file). If not, see
                     </else-if>
                 </if>
             </iterate>
+
+            <if condition="countFailure &amp;&amp; !verified">
+                <service-call name="org.moqui.impl.UserServices.increment#UserAccountFailedLogins"
+                        in-map="[userId:userId]" transaction="force-new"/></if>
         </actions>
     </service>
 
