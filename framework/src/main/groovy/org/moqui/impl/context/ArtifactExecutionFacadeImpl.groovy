@@ -149,6 +149,13 @@ class ArtifactExecutionFacadeImpl implements ArtifactExecutionFacade {
         aeiStackCache = new ArrayList<ArtifactExecutionInfo>(this.artifactExecutionInfoStack)
         return aeiStackCache
     }
+    /** True in a web request when no service is running */
+    boolean isDirectWebCall() {
+        if (eci.getWeb() == null) return false
+        for (ArtifactExecutionInfoImpl aeii in artifactExecutionInfoStack)
+            if (ArtifactExecutionInfo.AT_SERVICE == aeii.internalTypeEnum) return false
+        return true
+    }
     String getStackNameString() {
         StringBuilder sb = new StringBuilder()
         Iterator i = this.artifactExecutionInfoStack.iterator()

@@ -585,6 +585,7 @@ class EntityDataLoaderImpl implements EntityDataLoader {
             }
             EntityDefinition ed = ec.entityFacade.getEntityDefinition(entityName)
             if (ed == null) throw new BaseException("Could not find entity ${entityName}")
+            if (edli.restrictSensitiveEntities) EntityAutoServiceRunner.checkNestedEntities(ec.entityFacade, ed, value, false)
             if (edli.onlyCreate) {
                 EntityList el = ec.entityFacade.getValueListFromPlainMap(value, entityName)
                 int elSize = el.size()
@@ -613,6 +614,11 @@ class EntityDataLoaderImpl implements EntityDataLoader {
             }
         }
         void handleService(ServiceCallSync scs, String location) {
+            if (edli.restrictSensitiveEntities && sfi.isEntityAutoPattern(scs.getServiceName())) {
+                String entityName = ServiceDefinition.getNounFromName(scs.getServiceName())
+                if (WebUtilities.isRestrictedGenericEntity(entityName))
+                    throw new EntityException("Entity ${entityName} is not allowed in this data load")
+            }
             if (edli.onlyCreate) {
                 String msg = "Not calling service ${scs.getServiceName()}, running with only insert"
                 logger.info(msg)

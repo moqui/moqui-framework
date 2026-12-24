@@ -86,6 +86,7 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="!versionName"><return message="No page version found at path ${pagePath} in space ${wikiSpaceId}"/></if>
 
             <set field="rootPageRef" from="ec.resource.getLocationReference(wikiSpace.rootPageLocation)"/>
+            <if condition="org.moqui.util.WebUtilities.hasParentSegment(wikiPage.pagePath)"><return error="true" message="Invalid wiki page path ${wikiPage.pagePath}"/></if>
             <set field="pageReference" from="rootPageRef.findChildFile(wikiPage.pagePath)"/>
             <set field="pageLocation" from="pageReference.location"/>
 
@@ -187,6 +188,8 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="wikiPage == null"><service-call name="org.moqui.impl.WikiServices.get#WikiPageId" in-map="context" out-map="context"/></if>
 
             <!-- get the ResourceReferences -->
+            <if condition="org.moqui.util.WebUtilities.hasParentSegment(pagePath)">
+                <return error="true" message="Invalid wiki page path ${pagePath}"/></if>
             <set field="rootPageRef" from="ec.resource.getLocationReference(wikiSpace.rootPageLocation)"/>
             <set field="pageReference" from="rootPageRef.findChildFile(pagePath)"/>
         </actions>
@@ -364,6 +367,8 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="wikiSpace == null"><return error="true" message="Wiki Space with ID ${wikiSpaceId} not found"/></if>
             <if condition="!wikiSpace.rootPageLocation"><return error="true" message="Wiki Space with ID ${wikiSpaceId} has no root page location"/></if>
 
+            <if condition="org.moqui.util.WebUtilities.hasParentSegment(pagePath) || org.moqui.util.WebUtilities.hasParentSegment(filename)">
+                <return error="true" message="Invalid wiki page path ${pagePath}"/></if>
             <set field="rootPageRef" from="ec.resource.getLocationReference(wikiSpace.rootPageLocation)"/>
             <set field="pageReference" from="rootPageRef.findChildFile(pagePath)"/>
             <set field="pageAttachmentsDirectoryRef" from="pageReference?.getChild('_attachments')"/>
@@ -381,6 +386,9 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="attachmentFile == null"><return message="No attachment uploaded"/></if>
             <set field="filename" from="attachmentFile.getName()"/>
             <service-call name="org.moqui.impl.WikiServices.get#WikiPageAttachment" in-map="context" out-map="context"/>
+            <if condition="attachmentReference == null"><return error="true" message="Wiki page not found at path ${pagePath}"/></if>
+            <service-call name="org.moqui.impl.WikiServices.check#WikiPageLocation" in-map="[path:filename, location:attachmentReference.location]"/>
+            <check-errors/>
             <script><![CDATA[
                 org.moqui.context.ExecutionContext ec = context.ec
                 org.apache.commons.fileupload2.core.FileItem attachmentFile = context.attachmentFile
@@ -407,6 +415,21 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="check" noun="WikiPageLocation">
+        <description>Check the path and the location of a wiki page or attachment to save. The path must be within the wiki
+            space, and a page rendered with a template engine (not markdown or HTML) needs permission GROOVY_SHELL_WEB.</description>
+        <in-parameters>
+            <parameter name="path"/>
+            <parameter name="location" required="true"/>
+        </in-parameters>
+        <actions>
+            <if condition="org.moqui.util.WebUtilities.hasParentSegment(path)">
+                <return error="true" message="Invalid wiki page path ${path}"/></if>
+            <if condition="!ec.artifactExecution.authzDisabled &amp;&amp; !ec.user.hasPermission('GROOVY_SHELL_WEB') &amp;&amp;
+                    org.moqui.impl.util.UserSecurityChecks.isTemplateLocation(ec, location)">
+                <return error="true" message="User is not authorized to save wiki pages with a template type, requires permission GROOVY_SHELL_WEB"/></if>
+        </actions>
+    </service>
     <service verb="update" noun="WikiPage">
         <in-parameters>
             <parameter name="wikiSpaceId" required="true"/>
@@ -448,10 +471,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <if condition="!parentPath"><set field="parentPath" from="pagePath.contains('/') ? pagePath.substring(0, pagePath.lastIndexOf('/')) : null"/></if>
             </then><else>
                 <if condition="!pagePath"><set field="pagePath" from="(parentPath ? parentPath+'/' : '') + (pageName?:'')"/></if>
+                <if condition="org.moqui.util.WebUtilities.hasParentSegment(pagePath)"><return error="true" message="Invalid wiki page path ${pagePath}"/></if>
                 <service-call name="org.moqui.impl.WikiServices.get#WikiPageId" in-map="context + [createIfMissing:true]" out-map="context"/>
             </else></if>
 
             <if condition="wikiPage == null"><return error="true" message="Wiki Page [${wikiSpaceId}/${pagePath}] does not exist and could not be created"/></if>
+            <if condition="org.moqui.util.WebUtilities.hasParentSegment(pagePath)"><return error="true" message="Invalid wiki page path ${pagePath}"/></if>
 
             <!-- check restrictUpdate for space and page -->
             <if condition="wikiSpace.restrictUpdate == 'Y'">
@@ -487,6 +512,11 @@ along with this software (see the LICENSE.md file). If not, see
             </if>
 
             <!-- do the update, then the move if applicable -->
+            <if condition="pageText != pageReference.getText()">
+                <service-call name="org.moqui.impl.WikiServices.check#WikiPageLocation"
+                        in-map="[path:((pagePath ?: '') + '.' + wikiType), location:pageReference.location]"/>
+                <check-errors/>
+            </if>
             <set field="updatedPage" from="false"/>
             <set field="versionName" from="null"/>
             <script>
@@ -508,6 +538,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <!-- move the page file -->
                 <set field="rootPageDirRef" from="rootPageRef.findMatchingDirectory()"/>
                 <set field="newPageLocation" value="${rootPageDirRef.location}${parentPath ? '/' + parentPath : ''}/${pageName}.${wikiType}"/>
+                <service-call name="org.moqui.impl.WikiServices.check#WikiPageLocation"
+                        in-map="[path:(pagePath + '/' + (parentPath ?: '') + '/' + pageName + '.' + wikiType), location:newPageLocation]"/>
+                <check-errors/>
                 <log message="update#WikiPage move page ${pageReference.location} to ${newPageLocation}"/>
                 <script>pageReference.move(newPageLocation)</script>
                 <!-- move the page's corresponding directory -->
@@ -598,17 +631,16 @@ along with this software (see the LICENSE.md file). If not, see
                     in-map="[wikiSpaceId:baseWikiSpaceId, pagePath:null]"/>
             <if condition="!rootPageLocation">
                 <set field="rootPageLocation" value="${rootPageDirectory}/${wikiSpaceId}.${baseRootPageInfo.wikiType}"/></if>
-            <!-- create root page if doesn't exist, otherwise later ops will fail -->
-            <set field="rootPageReference" from="ec.resource.getLocationReference(rootPageLocation)"/>
-            <if condition="!rootPageReference.exists">
-                <script>rootPageReference.putText(baseRootPageInfo.pageReference.getText())</script></if>
-
             <!-- create new WikiSpace record -->
             <set field="wikiSpace" from="baseWikiSpace.cloneValue()"/>
             <set field="wikiSpace.wikiSpaceId" from="wikiSpaceId"/>
             <set field="wikiSpace.rootPageLocation" from="rootPageLocation"/>
             <if condition="description"><set field="wikiSpace.description" from="description"/></if>
             <entity-create value-field="wikiSpace"/>
+            <!-- create root page if doesn't exist, otherwise later ops will fail -->
+            <set field="rootPageReference" from="ec.resource.getLocationReference(rootPageLocation)"/>
+            <if condition="!rootPageReference.exists">
+                <script>rootPageReference.putText(baseRootPageInfo.pageReference.getText())</script></if>
 
             <!-- copy WikiSpaceUser records -->
             <entity-find entity-name="moqui.resource.wiki.WikiSpaceUser" list="baseWikiSpaceUserList">
@@ -712,6 +744,8 @@ along with this software (see the LICENSE.md file). If not, see
                             in-map="[wikiSpaceId:baseWikiSpaceId, pagePath:basePageInfo.pagePath, filename:attachmentInfo.filename]"/>
                     <service-call name="org.moqui.impl.WikiServices.get#WikiPageAttachment" out-map="attachOut"
                             in-map="[wikiSpaceId:wikiSpaceId, pagePath:basePageInfo.pagePath, filename:attachmentInfo.filename]"/>
+                    <service-call name="org.moqui.impl.WikiServices.check#WikiPageLocation" in-map="[location:attachOut.attachmentReference?.location]"/>
+                    <check-errors/>
                     <log message="Copying attachment from ${baseAttachOut?.attachmentReference?.location} to ${attachOut?.attachmentReference?.location}"/>
                     <script><![CDATA[
                         if (baseAttachOut.attachmentReference != null && attachOut.attachmentReference != null) {

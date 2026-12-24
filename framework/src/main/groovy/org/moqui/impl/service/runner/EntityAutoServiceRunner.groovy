@@ -15,6 +15,7 @@ package org.moqui.impl.service.runner
 
 import groovy.transform.CompileStatic
 import org.moqui.BaseException
+import org.moqui.context.ArtifactAuthorizationException
 import org.moqui.context.ExecutionContext
 import org.moqui.context.ExecutionContextFactory
 import org.moqui.entity.EntityException
@@ -34,6 +35,7 @@ import org.moqui.impl.service.ServiceRunner
 import org.moqui.service.ServiceException
 import org.moqui.util.ObjectUtilities
 import org.moqui.util.StringUtilities
+import org.moqui.util.WebUtilities
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
@@ -74,6 +76,8 @@ class EntityAutoServiceRunner implements ServiceRunner {
                 if (!sd.getInParameter(pkFieldName) || sd.getOutParameter(pkFieldName)) { allPksInOnly = false; break }
             }
 
+            if (!"delete".equals(sd.verb) && !eci.artifactExecutionFacade.getAuthzDisabled())
+                checkNestedEntities(eci.entityFacade, ed, parameters, true)
             if ("create".equals(sd.verb)) {
                 createEntity(eci, ed, parameters, result, sd.getOutParameterNames())
             } else if ("update".equals(sd.verb)) {
@@ -100,6 +104,82 @@ class EntityAutoServiceRunner implements ServiceRunner {
         }
 
         return result
+    }
+
+    private static boolean isNestedRecord(Object value) { return value instanceof Map && !(value instanceof EntityValue) }
+    /** Get the entity for a parameter that has nested record(s) to store, null if the parameter is anything else */
+    private static EntityDefinition getNestedEntity(EntityFacadeImpl efi, EntityDefinition ed, String name, Object value) {
+        boolean hasRecord = isNestedRecord(value)
+        if (!hasRecord && value instanceof List) for (Object listEntry in (List) value)
+            if (isNestedRecord(listEntry)) { hasRecord = true; break }
+        if (!hasRecord || ed.isField(name) || otherFieldsToSkip.contains(name)) return null
+
+        RelationshipInfo relInfo = ed.getRelationshipInfo(name)
+        if (relInfo != null) return relInfo.mutable ? relInfo.relatedEd : null
+        return efi.isEntityDefined(name) ? efi.getEntityDefinition(name) : null
+    }
+
+    /** Get parameters for an implicit entity-auto call, checked unless authorization is disabled
+     * @param fieldsOnly If true and called from a screen or REST path leave out all nested records */
+    static Map<String, Object> getEntityParameters(ExecutionContextImpl eci, EntityDefinition ed, Map<String, Object> parameters, boolean fieldsOnly) {
+        Map<String, Object> entityParameters = eci.artifactExecutionFacade.isDirectWebCall() ?
+                getDeclaredParameters(eci.entityFacade, ed, parameters, fieldsOnly) : parameters
+        if (!eci.artifactExecutionFacade.getAuthzDisabled()) checkNestedEntities(eci.entityFacade, ed, entityParameters, true)
+        return entityParameters
+    }
+
+    /** Get parameters for a call from a screen or REST path. Nested records are those of mutable relationships declared on the entity.
+     * @param fieldsOnly If true leave out all nested records, used when parameters are the whole context
+     * @return The parameters Map passed in or a copy of it if anything is left out */
+    static Map<String, Object> getDeclaredParameters(EntityFacadeImpl efi, EntityDefinition ed, Map<String, Object> parameters, boolean fieldsOnly) {
+        Map<String, Object> declared = parameters
+        for (Map.Entry<String, Object> entry in parameters.entrySet()) {
+            String name = entry.getKey()
+            Object value = entry.getValue()
+            EntityDefinition subEd = getNestedEntity(efi, ed, name, value)
+            if (subEd == null) continue
+
+            RelationshipInfo relInfo = ed.getRelationshipInfo(name)
+            boolean leaveOut = fieldsOnly || relInfo == null || relInfo.isAutoReverse
+            Object declaredValue = value
+            if (leaveOut) {
+                logger.warn("Not storing ${name} with ${ed.getFullEntityName()}, " + (fieldsOnly ? "name it in the in-map of the service call to store it" : "it is not a relationship declared on the entity"))
+            } else if (value instanceof Map) {
+                declaredValue = getDeclaredParameters(efi, subEd, (Map<String, Object>) value, false)
+            } else {
+                List<Object> declaredList = new ArrayList<>()
+                boolean listChanged = false
+                for (Object listEntry in (List) value) {
+                    Object declaredEntry = isNestedRecord(listEntry) ? getDeclaredParameters(efi, subEd, (Map<String, Object>) listEntry, false) : listEntry
+                    if (!declaredEntry.is(listEntry)) listChanged = true
+                    declaredList.add(declaredEntry)
+                }
+                if (listChanged) declaredValue = declaredList
+            }
+
+            if (leaveOut || !declaredValue.is(value)) {
+                if (declared.is(parameters)) declared = new HashMap<>(parameters)
+                if (leaveOut) declared.remove(name) else declared.put(name, declaredValue)
+            }
+        }
+        return declared
+    }
+
+    /** Check nested records for entities not available to generic entity operations, these are stored using the entity itself or its services
+     * @param checkAccount Also check for UserAccount, managed by the user services */
+    static void checkNestedEntities(EntityFacadeImpl efi, EntityDefinition ed, Map<String, Object> parameters, boolean checkAccount) {
+        for (Map.Entry<String, Object> entry in parameters.entrySet()) {
+            Object value = entry.getValue()
+            EntityDefinition subEd = getNestedEntity(efi, ed, entry.getKey(), value)
+            if (subEd == null) continue
+
+            String subEntityName = subEd.getFullEntityName()
+            if (WebUtilities.isRestrictedGenericEntity(subEntityName) || (checkAccount && WebUtilities.isUserAccountEntity(subEntityName)))
+                throw new ArtifactAuthorizationException("Entity ${subEntityName} may not be stored with ${ed.getFullEntityName()}")
+            for (Object record in (value instanceof List ? (List) value : [value])) {
+                if (isNestedRecord(record)) checkNestedEntities(efi, subEd, (Map<String, Object>) record, checkAccount)
+            }
+        }
     }
 
     protected static void checkFromDate(EntityDefinition ed, Map<String, Object> parameters,

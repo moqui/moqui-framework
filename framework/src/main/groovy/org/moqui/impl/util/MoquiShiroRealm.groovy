@@ -157,41 +157,9 @@ class MoquiShiroRealm implements Realm, Authorizer {
         }
 
         // check ipAllowed if on UserAccount or any UserGroup a member of
-        String clientIp = eci.userFacade.getClientIp()
-        if (clientIp == null || clientIp.isEmpty()) {
-            if (eci.web != null) logger.warn("Web login with no client IP for userId ${newUserAccount.userId}, not checking ipAllowed")
-        } else {
-            ArrayList<String> ipAllowedList = new ArrayList<>()
-            String uaIpAllowed = newUserAccount.getNoCheckSimple("ipAllowed")
-            if (uaIpAllowed != null && !uaIpAllowed.isEmpty()) ipAllowedList.add(uaIpAllowed)
-
-            EntityList ugmList = eci.entityFacade.find("moqui.security.UserGroupMember")
-                    .condition("userId", newUserAccount.getNoCheckSimple("userId"))
-                    .disableAuthz().useCache(true).list()
-                    .filterByDate(null, null, eci.userFacade.nowTimestamp)
-            ArrayList<String> userGroupIdList = new ArrayList<>()
-            for (EntityValue ugm in ugmList) userGroupIdList.add((String) ugm.get("userGroupId"))
-            userGroupIdList.add("ALL_USERS")
-            EntityList ugList = eci.entityFacade.find("moqui.security.UserGroup")
-                    .condition("ipAllowed", EntityCondition.IS_NOT_NULL, null)
-                    .condition("userGroupId", EntityCondition.IN, userGroupIdList).disableAuthz().useCache(false).list()
-            for (EntityValue ug in ugList) ipAllowedList.add((String) ug.getNoCheckSimple("ipAllowed"))
-
-            int ipAllowedListSize = ipAllowedList.size()
-            if (ipAllowedListSize > 0) {
-                boolean anyMatches = false
-                for (int i = 0; i < ipAllowedListSize; i++) {
-                    String pattern = (String) ipAllowedList.get(i)
-                    if (WebUtilities.ipMatches(pattern, clientIp)) {
-                        anyMatches = true
-                        break
-                    }
-                }
-                if (!anyMatches) throw new AccountException(
-                        eci.resource.expand('Authenticate failed for user ${newUserAccount.username} because client IP ${clientIp} is not in allowed list for user or group.',
-                        '', [newUserAccount:newUserAccount, clientIp:clientIp]))
-            }
-        }
+        if (!isClientIpAllowed(eci, newUserAccount)) throw new AccountException(
+                eci.resource.expand('Authenticate failed for user ${newUserAccount.username} because client IP ${clientIp} is not in allowed list for user or group.',
+                '', [newUserAccount:newUserAccount, clientIp:eci.userFacade.getClientIp()]))
 
         // no more auth failures? record the various account state updates, hasLoggedOut=N
         if (newUserAccount.getNoCheckSimple("successiveFailedLogins") || "Y".equals(newUserAccount.getNoCheckSimple("disabled")) ||
@@ -221,6 +189,39 @@ class MoquiShiroRealm implements Realm, Authorizer {
                 }
             }
         }
+    }
+
+    /** Check the current client IP against ipAllowed on the UserAccount and any UserGroup the user is a member of, true if none set */
+    static boolean isClientIpAllowed(ExecutionContextImpl eci, EntityValue userAccount) {
+        String clientIp = eci.userFacade.getClientIp()
+        if (clientIp == null || clientIp.isEmpty()) {
+            if (eci.web != null) logger.warn("Web login with no client IP for userId ${userAccount.userId}, not checking ipAllowed")
+            return true
+        }
+
+        ArrayList<String> ipAllowedList = new ArrayList<>()
+        String uaIpAllowed = userAccount.getNoCheckSimple("ipAllowed")
+        if (uaIpAllowed != null && !uaIpAllowed.isEmpty()) ipAllowedList.add(uaIpAllowed)
+
+        EntityList ugmList = eci.entityFacade.find("moqui.security.UserGroupMember")
+                .condition("userId", userAccount.getNoCheckSimple("userId"))
+                .disableAuthz().useCache(true).list()
+                .filterByDate(null, null, eci.userFacade.nowTimestamp)
+        ArrayList<String> userGroupIdList = new ArrayList<>()
+        for (EntityValue ugm in ugmList) userGroupIdList.add((String) ugm.get("userGroupId"))
+        userGroupIdList.add("ALL_USERS")
+        EntityList ugList = eci.entityFacade.find("moqui.security.UserGroup")
+                .condition("ipAllowed", EntityCondition.IS_NOT_NULL, null)
+                .condition("userGroupId", EntityCondition.IN, userGroupIdList).disableAuthz().useCache(false).list()
+        for (EntityValue ug in ugList) ipAllowedList.add((String) ug.getNoCheckSimple("ipAllowed"))
+
+        int ipAllowedListSize = ipAllowedList.size()
+        if (ipAllowedListSize == 0) return true
+        for (int i = 0; i < ipAllowedListSize; i++) {
+            String pattern = (String) ipAllowedList.get(i)
+            if (WebUtilities.ipMatches(pattern, clientIp)) return true
+        }
+        return false
     }
 
     static void loginSaveHistory(ExecutionContextImpl eci, String userId, String passwordUsed, boolean successful) {

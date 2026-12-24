@@ -10,6 +10,7 @@ import org.moqui.impl.entity.EntitySqlException;
 import org.moqui.impl.service.runner.EntityAutoServiceRunner;
 import org.moqui.service.ServiceCallSync;
 import org.moqui.service.ServiceException;
+import org.moqui.util.ContextStack;
 import org.moqui.util.ObjectUtilities;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,7 +42,11 @@ public class ServiceCallSyncImpl extends ServiceCallImpl implements ServiceCallS
     @Override public ServiceCallSync name(String v, String n) { serviceNameInternal(null, v, n); return this; }
     @Override public ServiceCallSync name(String p, String v, String n) { serviceNameInternal(p, v, n); return this; }
 
-    @Override public ServiceCallSync parameters(Map<String, ?> map) { if (map != null) parameters.putAll(map); return this; }
+    @Override public ServiceCallSync parameters(Map<String, ?> map) {
+        if (map instanceof ContextStack && map == sfi.ecfi.getEci().contextStack) contextParameters = true;
+        if (map != null) parameters.putAll(map);
+        return this;
+    }
     @Override public ServiceCallSync parameter(String name, Object value) { parameters.put(name, value); return this; }
 
     @Override public ServiceCallSync ignoreTransaction(boolean it) { this.ignoreTransaction = it; return this; }
@@ -595,14 +600,16 @@ public class ServiceCallSyncImpl extends ServiceCallImpl implements ServiceCallS
 
                 try {
                     EntityDefinition ed = eci.getEntityFacade().getEntityDefinition(noun);
+                    Map<String, Object> entityParameters = "delete".equals(verb) ? currentParameters :
+                            EntityAutoServiceRunner.getEntityParameters(eci, ed, currentParameters, contextParameters);
                     if ("create".equals(verb)) {
-                        EntityAutoServiceRunner.createEntity(eci, ed, currentParameters, result, null);
+                        EntityAutoServiceRunner.createEntity(eci, ed, entityParameters, result, null);
                     } else if ("update".equals(verb)) {
-                        EntityAutoServiceRunner.updateEntity(eci, ed, currentParameters, result, null, null);
+                        EntityAutoServiceRunner.updateEntity(eci, ed, entityParameters, result, null, null);
                     } else if ("delete".equals(verb)) {
                         EntityAutoServiceRunner.deleteEntity(eci, ed, currentParameters);
                     } else if ("store".equals(verb)) {
-                        EntityAutoServiceRunner.storeEntity(eci, ed, currentParameters, result, null);
+                        EntityAutoServiceRunner.storeEntity(eci, ed, entityParameters, result, null);
                     }
 
                     // NOTE: no need to throw exception for other verbs, checked in advance when looking for valid service name by entity auto pattern

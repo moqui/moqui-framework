@@ -1299,7 +1299,7 @@ class ScreenRenderImpl implements ScreenRender {
             if (!shareScope) cs.push()
             writer.flush()
 
-            ScreenDefinition screenDef = sfi.getScreenDefinition(location)
+            ScreenDefinition screenDef = isLocalLocation(location) ? sfi.getScreenDefinition(location) : null
             if (!screenDef) throw new BaseArtifactException("Could not find screen at location [${location}]")
             overrideActiveScreenDef = screenDef
             screenDef.render(this, false)
@@ -1322,6 +1322,14 @@ class ScreenRenderImpl implements ScreenRender {
         return ""
     }
 
+    /** Is the location a resource of this server, with no parent path segments? */
+    static boolean isLocalLocation(String location) {
+        if (location == null) return true
+        String path = location.startsWith("runtime://") ? location.substring(10) : location
+        return !path.matches("(?is)\\s*(\\w+:)*(https?|ftp):.*") && !path.matches("(?is)\\s*((ws)?jar:)*(file:)?//[^/].*") &&
+                !WebUtilities.hasParentSegment(path)
+    }
+
     /** If isTemplateStr != "false" then render a template using renderer based on location extension,
      * or if no rendered found use isTemplateStr as an extension (like "ftl"), and if no template renderer found just write the text */
     String renderText(String location, String isTemplateStr) {
@@ -1329,6 +1337,10 @@ class ScreenRenderImpl implements ScreenRender {
 
         if (location == null || location.length() == 0 || "null".equals(location)) {
             logger.warn("Not rendering text in screen [${getActiveScreenDef().location}], location was empty")
+            return ""
+        }
+        if (!isLocalLocation(location)) {
+            logger.error("Not rendering text in screen [${getActiveScreenDef().location}], location [${location}] is not a resource of this server")
             return ""
         }
         if (isTemplate) {
@@ -1373,9 +1385,7 @@ class ScreenRenderImpl implements ScreenRender {
         return outText
     }
 
-    ScreenUrlInfo buildUrlInfo(String subscreenPathOrig) {
-        String subscreenPath = subscreenPathOrig?.contains("\${") ? ec.resource.expand(subscreenPathOrig, "") : subscreenPathOrig
-
+    ScreenUrlInfo buildUrlInfo(String subscreenPath) {
         List<String> pathList = getActiveScreenPath()
         StringBuilder keyBuilder = new StringBuilder()
         for (String pathElem in pathList) keyBuilder.append(pathElem).append("/")
@@ -1397,15 +1407,18 @@ class ScreenRenderImpl implements ScreenRender {
     UrlInstance buildUrl(String subscreenPath) {
         return buildUrlInfo(subscreenPath).getInstance(this, null)
     }
-    UrlInstance buildUrl(ScreenDefinition fromSd, ArrayList<String> fromPathList, String subscreenPathOrig) {
-        String subscreenPath = subscreenPathOrig?.contains("\${") ? ec.resource.expand(subscreenPathOrig, "") : subscreenPathOrig
+    UrlInstance buildUrl(ScreenDefinition fromSd, ArrayList<String> fromPathList, String subscreenPath) {
         ScreenUrlInfo ui = ScreenUrlInfo.getScreenUrlInfo(this, fromSd, fromPathList, subscreenPath, 0)
         return ui.getInstance(this, null)
     }
-    UrlInstance buildUrlFromTarget(String subscreenPathOrig) {
-        String subscreenPath = subscreenPathOrig?.contains("\${") ? ec.resource.expand(subscreenPathOrig, "") : subscreenPathOrig
+    UrlInstance buildUrlFromTarget(String subscreenPath) {
         ScreenUrlInfo ui = ScreenUrlInfo.getScreenUrlInfo(this, screenUrlInfo.targetScreen, screenUrlInfo.preTransitionPathNameList, subscreenPath, 0)
         return ui.getInstance(this, null)
+    }
+
+    /** Expand the url or transition attribute of a screen element */
+    private String expandUrlAttribute(String urlAttribute) {
+        return urlAttribute?.contains("\${") ? ec.resource.expand(urlAttribute, "") : urlAttribute
     }
 
     UrlInstance makeUrlByType(String origUrl, String urlType, MNode parameterParentNode, String expandTransitionUrlString) {
@@ -1415,8 +1428,8 @@ class ScreenRenderImpl implements ScreenRender {
         String urlTypeExpanded = ec.resource.expand(urlType, "")
         switch (urlTypeExpanded) {
             // for transition we want a URL relative to the current screen, so just pass that to buildUrl
-            case "transition": suInfo = buildUrlInfo(origUrl); break
-            case "screen": suInfo = buildUrlInfo(origUrl); break
+            case "transition": suInfo = buildUrlInfo(expandUrlAttribute(origUrl)); break
+            case "screen": suInfo = buildUrlInfo(expandUrlAttribute(origUrl)); break
             case "content": throw new BaseArtifactException("The url-type of content is not yet supported"); break
             case "plain":
             default:
@@ -1990,7 +2003,7 @@ class ScreenRenderImpl implements ScreenRender {
                 // logger.warn("getFieldOptions parameters ${parameters}")
 
                 if (hasAllDepends) {
-                    UrlInstance transUrl = buildUrl(transition)
+                    UrlInstance transUrl = buildUrl(expandUrlAttribute(transition))
                     ScreenTest screenTest = ec.screen.makeTest().rootScreen(rootScreenLocation).skipJsonSerialize(true)
                     ScreenTest.ScreenTestRender str = screenTest.render(transUrl.getPathWithParams(), parameters, null)
 
@@ -2056,7 +2069,7 @@ class ScreenRenderImpl implements ScreenRender {
         // logger.warn("getFieldTransitionValue context ${ec.context.keySet()}")
         if (!hasAllDepends) return null
 
-        UrlInstance transUrl = buildUrl(transition)
+        UrlInstance transUrl = buildUrl(expandUrlAttribute(transition))
         ScreenTest screenTest = sfi.makeTest().rootScreen(rootScreenLocation)
         ScreenTest.ScreenTestRender str = screenTest.render(transUrl.getPathWithParams(), parameters, null)
         String output = str.getOutput()
