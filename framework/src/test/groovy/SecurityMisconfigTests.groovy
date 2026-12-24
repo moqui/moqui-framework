@@ -177,6 +177,21 @@ class SecurityMisconfigTests extends Specification {
     }
 
     @Unroll
+    def "request started by another site, Sec-Fetch-Site #fetchSite"() {
+        given:
+        def request = [getHeader: { String name -> name == "Sec-Fetch-Site" ? fetchSite : null }] as jakarta.servlet.http.HttpServletRequest
+        expect:
+        WebUtilities.isOtherSiteRequest(request) == otherSite
+        where:
+        fetchSite     | otherSite
+        null          | false
+        "same-origin" | false
+        "none"        | false
+        "same-site"   | true
+        "cross-site"  | true
+    }
+
+    @Unroll
     def "restricted generic entity names: #label"() {
         expect:
         WebUtilities.isRestrictedGenericEntity(name) == restricted

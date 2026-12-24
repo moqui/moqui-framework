@@ -107,6 +107,11 @@ along with this software (see the LICENSE.md file). If not, see
         <actions>
             <entity-find-one entity-name="moqui.security.UserAccount" value-field="userAccount"/>
             <if condition="userAccount == null"><return error="true" message="User Account not found for User ID ${userId}"/></if>
+            <if condition="org.moqui.impl.util.UserSecurityChecks.isOwnAccountOnly(ec)">
+                <if condition="userId != ec.user.userId">
+                    <return error="true" message="User is not authorized to update the User Account of another user"/></if>
+                <script>org.moqui.impl.util.UserSecurityChecks.removeAdminAccountFields(ec, context)</script>
+            </if>
 
             <if condition="username &amp;&amp; username != userAccount.username">
                 <!-- see if username already in use -->
@@ -190,6 +195,10 @@ along with this software (see the LICENSE.md file). If not, see
                 <if condition="!checkEnabledOut?.enabled">
                     <log level="warn" message="Password change refused for userId ${userId}, account is disabled or terminated"/>
                     <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
+                <!-- same as for login -->
+                <if condition="!org.moqui.impl.util.MoquiShiroRealm.isClientIpAllowed(ec, userAccount)">
+                    <log level="warn" message="Password change refused for userId ${userId}, client IP ${ec.user.clientIp} is not in allowed list for user or group"/>
+                    <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
 
                 <!--
                 - if code verified and pre-auth don't require oldPassword
@@ -200,6 +209,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <service-call name="org.moqui.impl.UserServices.get#UserAuthcFactorRequired" out-map="context">
                     <field-map field-name="userId"/></service-call>
                 <set field="codeVerified" from="false"/>
+                <set field="passwordReset" from="false"/>
                 <if condition="secondFactorRequired">
                     <!-- NOTE: don't check for missing code here, do that after oldPassword verify so if it verifies we can pre-auth -->
                     <!-- if pre-auth and code specified check code first, otherwise check after oldPassword; only when it is
@@ -247,6 +257,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <service-call name="org.moqui.impl.UserServices.increment#UserAccountFailedLogins"
                                         in-map="[userId:userId]" transaction="force-new"/>
                                 <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
+                            <set field="passwordReset" from="true"/>
                         </then><else>
                             <service-call name="org.moqui.impl.UserServices.increment#UserAccountFailedLogins"
                                     in-map="[userId:userId]" transaction="force-new"/>
@@ -257,8 +268,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <if condition="secondFactorRequired">
                         <if condition="!code">
                             <!-- at this point oldPassword verified but no code specified, so pre-auth so they don't have to specify oldPassword again -->
-                            <if condition="ec.web?.sessionAttributes">
-                                <set field="ec.web?.sessionAttributes?.moquiPreAuthcUsername" from="username"/>
+                            <if condition="ec.web != null">
+                                <script>ec.user.setPreAuthc(username, passwordReset)</script>
                                 <!-- TODO: consider calling internalLoginUser for other logic like maybe pw change required or pw expired, etc... -->
                             </if>
                             <return message="Authentication code required for user ${username}" public="true" error="true"/>
@@ -519,6 +530,8 @@ along with this software (see the LICENSE.md file). If not, see
 
             <service-call name="org.moqui.impl.UserServices.get#UserAuthcFactorInfo" out-map="context">
                 <field-map field-name="userId" from="userAccount.userId"/></service-call>
+            <iterate list="sendableFactors" entry="factor">
+                <set field="factor.factorOption" from="org.moqui.impl.util.UserSecurityChecks.maskAddress(ec, factor.factorOption)"/></iterate>
         </actions>
     </service>
     <service verb="get" noun="UserAuthcFactorInfo">
@@ -603,6 +616,8 @@ along with this software (see the LICENSE.md file). If not, see
         <actions>
             <set field="username" from="ec.web.sessionAttributes.moquiPreAuthcUsername"/>
             <if condition="!username"><return error="true" message="No user pre-authenticated, cannot send code"/></if>
+            <if condition="ec.web.sessionAttributes.moquiPreAuthcPasswordReset">
+                <return error="true" message="Change your password to login, a reset password may only be used to change the password"/></if>
 
             <entity-find-one entity-name="moqui.security.UserAccount" value-field="userAccount">
                 <field-map field-name="username"/></entity-find-one>
@@ -762,6 +777,16 @@ along with this software (see the LICENSE.md file). If not, see
                 <field-map field-name="username"/></entity-find-one>
             <if condition="userAccount == null"><return error="true" message="User ${username} not found"/></if>
 
+            <!-- there is a single use factor for each code sent, no more than 10 per hour -->
+            <entity-find-count entity-name="moqui.security.UserAuthcFactor" count-field="recentCodeCount">
+                <econdition field-name="userId" from="userAccount.userId"/>
+                <econdition field-name="fromFactorId" from="factorId"/>
+                <econdition field-name="factorTypeEnumId" value="UafSingleUse"/>
+                <econdition field-name="fromDate" operator="greater" from="new java.sql.Timestamp(ec.user.nowTimestamp.time - 3600000L)"/>
+            </entity-find-count>
+            <if condition="recentCodeCount &gt;= 10">
+                <return error="true" message="Too many authentication codes sent, please try again later"/></if>
+
             <!-- special case for email OTP with UserAccount.emailAddress -->
             <if condition="'UserAccountEmail'.equals(factorId)">
                 <entity-find entity-name="moqui.security.UserAuthcFactor" list="userAuthcFactorList">
@@ -823,7 +848,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field-map field-name="bodyParameters" from="[code:createSuFactorOut.code,
                         thruDateString:ec.l10n.format(createSuFactorOut.thruDate, null)]"/>
             </service-call>
-            <message>Authentication code sent to ${emailAddress}</message>
+            <message>Authentication code sent to ${org.moqui.impl.util.UserSecurityChecks.maskAddress(ec, emailAddress)}</message>
 
             <!-- if the email just sent to is not the main email address for the user send the main email address a notification email that an email with a code was sent -->
             <if condition="userAccount.emailAddress &amp;&amp; userAccount.emailAddress != emailAddress">
@@ -860,7 +885,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field-map field-name="bodyParameters" from="[code:createSuFactorOut.code,
                         thruDateString:ec.l10n.format(createSuFactorOut.thruDate, null)]"/>
             </service-call>
-            <message>Authentication code sent to ${emailAddress}</message>
+            <message>Authentication code sent to ${org.moqui.impl.util.UserSecurityChecks.maskAddress(ec, emailAddress)}</message>
         </actions>
     </service>
     <service verb="send" noun="AuthcCodeSms">
@@ -891,7 +916,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <!-- NOTE: uses LocalizedMessage with original=UserAuthcOtpMessage, defined in CommonL10nData.xml -->
                 <field-map field-name="message" from="ec.resource.expand('UserAuthcOtpMessage', null, [code:createSuFactorOut.code])"/>
             </service-call>
-            <message public="true" type="success">Authentication code sent to ${contactNumber}</message>
+            <message public="true" type="success">Authentication code sent to ${org.moqui.impl.util.UserSecurityChecks.maskAddress(ec, contactNumber)}</message>
 
             <!-- TODO consider always sending email to account address to let them know a code was sent, need variation in email text for SMS
             <entity-find-one entity-name="moqui.security.UserAccount" value-field="userAccount">

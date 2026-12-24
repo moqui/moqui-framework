@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="toAddresses" required="true"><description>Comma separated list of to email addresses</description></parameter>
             <parameter name="ccAddresses"><description>Comma separated list of CC email addresses</description></parameter>
             <parameter name="bccAddresses"><description>Comma separated list of BCC email addresses</description></parameter>
-            <parameter name="bodyParameters" type="Map"/>
+            <parameter name="bodyParameters" type="Map"><description>Added to the context for the template, except names of parameters of this service</description></parameter>
             <parameter name="createEmailMessage" type="Boolean" default="true"/>
             <parameter name="emailTypeEnumId"/>
             <parameter name="fromUserId"/><parameter name="toUserId"/>

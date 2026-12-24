@@ -325,6 +325,91 @@ and clarifies security details that have been more scattered and less formal.
   and is not sent if they may not view the screen or can't login (disabled
   account, expired password). The log has a warning for each one.
 - URL parameter values in screen links may be empty or contain `=`.
+- Entity-auto calls (`create#`, `update#`, `store#`) from a transition: name
+  nested records in `in-map` to store them. There and in Entity REST they are those
+  of relationships declared on the entity; use a service for others. A service
+  looks up the record for an `EntityValue` parameter by its ID fields.
+- Forms and data documents kept in the database: conditions, calculated fields and
+  similar settings now need the `GROOVY_SHELL_WEB` permission to change. Plain text
+  and `${fieldName}` do not. Existing records and data loads are unchanged.
+- Wiki pages and attachments with a template type (like `ftl` or `gstring`), and a
+  space with its root page somewhere other than `WikiSpace/`, need the
+  `GROOVY_SHELL_WEB` permission to save. Existing pages are shown as before.
+  This includes cloning a space that has such pages.
+- The `mantle.content.root` and `mantle.content.large.root` preferences are set by
+  system property or for a user group, not by a user for themselves; one stored for a
+  single user is not read any more. After a change of the content root the next edit of
+  a product or category text makes a new file under the current root.
+- ServiceLoadRunner transitions need the `SERVICE_LOAD_RUNNER` permission, and the filter
+  map in Data Export needs `GROOVY_SHELL_WEB`.
+- Locations of product and category content are under a content root, `dbresource://`, or
+  the `screen` directory of a component. Template locations in store and party settings and
+  `SubscreensItem` locations are `component://` locations. Others, and theme resources and
+  store settings with expressions, need `GROOVY_SHELL_WEB` to change. Stored locations go on
+  working, and data loads are unchanged.
+- Changes to user accounts from a screen or REST are for the user's own profile, or need the
+  `ADMIN_PASSWORD` permission. Services that call the account services are not affected.
+- Login fields of an account in one of the `user_privileged_groups` are changed by the user of
+  the account or a member of that group. Add administrator groups of your own and of the
+  applications you use (like `MarbleErpAdmin` and `POP_COMMERCE_ADMIN`) to this property. When
+  no member of a group is left to do it, change such an account with a data load.
+- POP Commerce, POP REST Store and My Account use the party and user of the session, and the
+  records of that party: addresses, phone numbers, payment methods, the cart in the session,
+  requests, messages, events, tasks, time entries and expense invoices. For more than that use
+  a service or the application screens. An expense invoice is changed while it is Incoming, and
+  a cart item with quantity zero is removed. These components, SimpleScreens and mantle-usl are
+  to be updated together with the framework. Installations with their own copies of these
+  screens and services should take over the changes; a copy of `pop.rest.xml` should use the
+  promo code services in `popstore.CartServices`.
+- New permission `PARTY_PRIVATE_ADMIN`, for changes to another party called directly from a
+  screen or REST: roles and relationships, user accounts, merging, party content and files,
+  contact information and payment methods. One's own party needs no permission. The property
+  `mantle_party_private_check` has what to do for a user without it:
+  - `log` (default in 4.0.x): the change is made as before, and there is a line in the log with
+    the user, the service (or transition or REST path) and the party
+  - `refuse`: the change is refused. Any other value is the same, with a warning in the log.
+    This will be the default in a later release.
+
+  Before using `refuse` look in the log for `PARTY_PRIVATE_ADMIN needed` over a time of normal
+  use, and grant the permission to the user groups that need it. It is in the `seed-initial`
+  data for ADMIN, MarbleErpAdmin, POP_COMMERCE_ADMIN, PopcAdminPurchasing,
+  PopcAdminPurchasingSup, PopcAdminSales and PopcAdminSalesSup. That
+  data is not loaded in an upgrade, so for an existing database load these records, without
+  those for groups you don't have:
+
+  ```xml
+  <entity-facade-xml type="seed-initial">
+      <moqui.security.UserPermission userPermissionId="PARTY_PRIVATE_ADMIN" description="Change Records of Other Parties"/>
+      <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="PARTY_PRIVATE_ADMIN" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="MarbleErpAdmin" userPermissionId="PARTY_PRIVATE_ADMIN" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="POP_COMMERCE_ADMIN" userPermissionId="PARTY_PRIVATE_ADMIN" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="PopcAdminPurchasing" userPermissionId="PARTY_PRIVATE_ADMIN" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="PopcAdminPurchasingSup" userPermissionId="PARTY_PRIVATE_ADMIN" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="PopcAdminSales" userPermissionId="PARTY_PRIVATE_ADMIN" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="PopcAdminSalesSup" userPermissionId="PARTY_PRIVATE_ADMIN" fromDate="0"/>
+  </entity-facade-xml>
+  ```
+- In XML Actions `service-call.@out-map` with the name of a parameter of the web request has
+  only the result of the service, it is not added to the value of the parameter. The same goes
+  for `entity-find-one.@value-field` with a path like `name.field`.
+- `include-screen` and `render-mode.text` locations are resources of this server,
+  without `..` in the path. Uploaded file names with `..` in a path are refused.
+- `emailScreenAsync` and `emailScreenUserAsync` are normal POST transitions and
+  send the parameters in their forms. In `send#EmailTemplate` names of service
+  parameters in `bodyParameters` are ignored, and attachment file names are text.
+- Sessions: a permanently disabled or terminated account ends its sessions and WebSocket
+  connections, a removed login key ends the sessions using it. An account disabled for a time after failed
+  logins keeps its sessions. An authentication code or required password change is to be
+  done within 30 minutes after the password, and a reset password always asks for a new one.
+- A password change checks `ipAllowed` like a login does. Authentication codes are sent up to
+  10 times per hour for each factor, and before login the address they go to is partly hidden.
+- Screen parameters kept for the next request are not used as login credentials, and are not
+  kept from a request started by another site.
+- The `/elastic` and `/kibana` proxies use `MoquiProxyServlet`, which does not send Moqui
+  cookies, tokens and login credentials to the proxied server. A webapp configuration with its
+  own proxy servlet can use the same class.
+- Login as another user is in the entity audit log. For `print#ResourceDocument` from REST use
+  a `component://` or `dbresource://` location.
 - The `screen.url` and `screen.find.path` caches have a size limit (`max-elements`),
   and `screen.url` keeps only paths that exist and have no extra path elements.
 - Data Import remote `location=` (http/https/ftp) is refused when

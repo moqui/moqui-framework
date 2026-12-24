@@ -6,6 +6,7 @@ import org.moqui.Moqui
 import org.moqui.context.ExecutionContext
 import spock.lang.Shared
 import spock.lang.Specification
+import spock.lang.Unroll
 
 class SecurityAuthnTests extends Specification {
     @Shared ExecutionContext ec
@@ -736,6 +737,116 @@ class SecurityAuthnTests extends Specification {
         !whileDisabled?.verified
         afterEnable?.verified
         cleanup:
+        ec.message.clearAll()
+    }
+
+    @Unroll
+    def "account active for a logged in user: #label"() {
+        given:
+        SecurityTestSupport.login(ec, SecurityTestSupport.ALL_USERNAME, SecurityTestSupport.ALL_PASSWORD)
+        long now = System.currentTimeMillis()
+        String uname = "sec.act." + now
+        String userId = createTestUser(ec, uname, "SecAct1!!")
+        Map changes = [userId: userId]
+        if (disabledMinutesAgo != null) changes.putAll([disabled: "Y", disabledDateTime: new java.sql.Timestamp(now - disabledMinutesAgo * 60000L)])
+        if (permanent) changes.putAll([disabled: "Y", disabledDateTime: null])
+        if (terminateMinutes != null) changes.terminateDate = new java.sql.Timestamp(now + terminateMinutes * 60000L)
+        ec.service.sync().name("update", "moqui.security.UserAccount").parameters(changes).disableAuthz().call()
+        def account = null
+        SecurityTestSupport.withAuthzDisabled(ec) {
+            account = ec.entity.find("moqui.security.UserAccount").condition("userId", userId).useCache(false).one()
+        }
+        expect:
+        org.moqui.impl.context.UserFacadeImpl.isAccountActive(account) == active
+        cleanup:
+        SecurityTestSupport.logout(ec)
+        ec.message.clearAll()
+        where:
+        label                                   | permanent | disabledMinutesAgo | terminateMinutes || active
+        "enabled"                               | false     | null               | null             || true
+        "disabled for a time by failed logins"  | false     | 0                  | null             || true
+        "disabled"                              | true      | null               | null             || false
+        "terminate date in the future"          | false     | null               | 60               || true
+        "terminate date passed"                 | false     | null               | -1               || false
+    }
+
+    def "a reset password and a second factor code change the password"() {
+        given:
+        String uname = "sec.rmf." + System.currentTimeMillis()
+        String userId = createTestUser(ec, uname, "SecRmf1!!")
+        def ecfi = ((org.moqui.impl.context.ExecutionContextImpl) ec).ecfi
+        SecurityTestSupport.withAuthzDisabled(ec) {
+            def account = ec.entity.find("moqui.security.UserAccount").condition("userId", userId).useCache(false).one()
+            account.setAll([resetPassword: ecfi.getSimpleHash("SecRmfReset", account.passwordSalt, account.passwordHashType, false),
+                    resetPasswordSetDate: ec.user.nowTimestamp]).update()
+            ec.entity.makeValue("moqui.security.UserAuthcFactor").setAll([userId: userId, factorTypeEnumId: "UafSingleUse",
+                    factorOption: ecfi.getSimpleHash("77778888", "SaltySalt"), fromDate: ec.user.nowTimestamp])
+                    .setSequencedIdPrimary().create()
+        }
+        def stub = new org.moqui.impl.screen.WebFacadeStub(ecfi, [:], [:], "post")
+        ((org.moqui.impl.context.ExecutionContextImpl) ec).setWebFacade(stub)
+        Map change = [username: uname, oldPassword: "SecRmfReset", newPassword: "SecRmf2!!", newPasswordVerify: "SecRmf2!!"]
+        when: "the reset password alone asks for a code"
+        ec.message.clearAll()
+        Map noCodeOut = ec.service.sync().name("org.moqui.impl.UserServices.update#Password").parameters(change).call()
+        String preUser = stub.sessionAttributes.moquiPreAuthcUsername
+        and: "with the code the password is changed"
+        ec.message.clearAll()
+        Map codeOut = ec.service.sync().name("org.moqui.impl.UserServices.update#Password")
+                .parameters(change + [code: "77778888"]).call()
+        then:
+        !noCodeOut?.updateSuccessful
+        preUser == uname
+        codeOut?.updateSuccessful
+        codeOut?.username == uname
+        cleanup:
+        SecurityTestSupport.logout(ec)
+        stub.sessionAttributes.clear()
+        ec.message.clearAll()
+    }
+
+    @Unroll
+    def "client IP #clientIp allowed for account with ipAllowed #ipAllowed"() {
+        given:
+        def eci = (org.moqui.impl.context.ExecutionContextImpl) ec
+        String origClientIp = eci.userFacade.clientIpInternal
+        String uname = "sec.cip." + System.currentTimeMillis()
+        String userId = createTestUser(ec, uname, "SecCip1!!")
+        def account = null
+        SecurityTestSupport.withAuthzDisabled(ec) {
+            account = ec.entity.find("moqui.security.UserAccount").condition("userId", userId).useCache(false).one()
+            account.set("ipAllowed", ipAllowed).update()
+        }
+        when:
+        eci.userFacade.clientIpInternal = clientIp
+        boolean result = org.moqui.impl.util.MoquiShiroRealm.isClientIpAllowed(eci, account)
+        ec.message.clearAll()
+        Map changeOut = ec.service.sync().name("org.moqui.impl.UserServices.update#Password")
+                .parameters([username: uname, oldPassword: "SecCip1!!", newPassword: "SecCip2!!", newPasswordVerify: "SecCip2!!"]).call()
+        then:
+        result == allowed
+        (changeOut?.updateSuccessful ?: false) == allowed
+        cleanup:
+        eci.userFacade.clientIpInternal = origClientIp
+        ec.message.clearAll()
+        where:
+        clientIp    | ipAllowed    || allowed
+        "10.1.2.3"  | null         || true
+        "10.1.2.3"  | "10.1.2.*"   || true
+        "10.1.3.3"  | "10.1.2.*"   || false
+    }
+
+    def "addresses for authentication codes are shown in full once logged in"() {
+        when:
+        SecurityTestSupport.logout(ec)
+        List before = ["joe@example.com", "801-555-1234", "1234"].collect({ org.moqui.impl.util.UserSecurityChecks.maskAddress(ec, it) })
+        SecurityTestSupport.login(ec, SecurityTestSupport.ALL_USERNAME, SecurityTestSupport.ALL_PASSWORD)
+        List after = ["joe@example.com", "801-555-1234"].collect({ org.moqui.impl.util.UserSecurityChecks.maskAddress(ec, it) })
+        then:
+        before == ["j***@example.com", "***1234", "***"]
+        after == ["joe@example.com", "801-555-1234"]
+        cleanup:
+        SecurityTestSupport.logout(ec)
         ec.message.clearAll()
     }
 }

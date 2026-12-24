@@ -44,6 +44,9 @@ class ScreenForm {
     protected static final Set<String> fieldAttributeNames = new HashSet<String>(["name", "from", "entry-name", "hide"])
     protected static final Set<String> subFieldAttributeNames = new HashSet<String>(["title", "tooltip", "red-when",
             "validate-service", "validate-parameter", "validate-entity", "validate-field"])
+    protected static final Set<String> dbFormWidgetNames = new HashSet<String>(["check", "date-find", "date-period", "date-time",
+            "display", "display-entity", "drop-down", "file", "hidden", "ignored", "image", "label", "link", "password", "radio",
+            "range-find", "reset", "submit", "text-area", "text-find", "text-line"])
 
     protected ExecutionContextFactoryImpl ecfi
     protected ScreenDefinition sd
@@ -95,6 +98,9 @@ class ScreenForm {
         return "true".equals(cs.getByString("formDisplayOnly")) || "true".equals(cs.getByString("formDisplayOnly_${formName}"))
     }
     boolean hasDataPrep() { return entityFindNode != null }
+    private static boolean isComponentLocation(String location) {
+        return (location.startsWith("component://") || location.startsWith("classpath://")) && !location.contains("..")
+    }
 
     void initForm(MNode baseFormNode, MNode newFormNode, List<MNode> extendFormNodes) {
         // if there is an extends, put that in first (everything else overrides it)
@@ -112,6 +118,8 @@ class ScreenForm {
                 } else if ("moqui.screen.form.DbForm".equals(screenLocation) || "DbForm".equals(screenLocation)) {
                     formNode = getDbFormNode(formName, ecfi)
                 } else {
+                    if (isDynamic && !baseFormNode.attribute("extends").startsWith(screenLocation + "#") && !isComponentLocation(screenLocation))
+                        throw new BaseArtifactException("Form location [${extendsForm}] not valid for form [${newFormNode.attribute("name")}] of screen [${sd.location}], must be a DbForm or a screen in a component")
                     ScreenDefinition esd = ecfi.screenFacade.getScreenDefinition(screenLocation)
                     ScreenForm esf = esd ? esd.getForm(formName) : null
                     formNode = esf?.getOrCreateFormNode()
@@ -387,6 +395,10 @@ class ScreenForm {
                     if (!fieldType) throw new BaseArtifactException("DbFormField record with formId [${formId}] and fieldName [${fieldName}] has no fieldTypeEnumId")
 
                     String widgetName = fieldType.substring(6)
+                    if (!dbFormWidgetNames.contains(widgetName)) {
+                        logger.warn("Field type [${fieldType}] of field [${fieldName}] in DbForm [${formId}] has no form widget, ignoring field")
+                        widgetName = "ignored"
+                    }
                     MNode widgetNode = subFieldNode.append(widgetName, null)
 
                     EntityList dbFormFieldAttributeList = ecfi.entityFacade.find("moqui.screen.form.DbFormFieldAttribute")

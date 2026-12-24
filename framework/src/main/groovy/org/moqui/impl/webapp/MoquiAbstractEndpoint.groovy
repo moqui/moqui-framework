@@ -16,6 +16,7 @@ package org.moqui.impl.webapp
 import groovy.transform.CompileStatic
 import org.moqui.impl.context.ExecutionContextFactoryImpl
 import org.moqui.impl.context.ExecutionContextImpl
+import org.moqui.impl.context.UserFacadeImpl
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
@@ -112,6 +113,16 @@ abstract class MoquiAbstractEndpoint extends Endpoint implements MessageHandler.
         for (String attrName in httpSession.getAttributeNames())
             logger.info("WebSocket Session ${session.getId()}, session attribute: ${attrName}=${httpSession.getAttribute(attrName)}")
         */
+    }
+
+    /** Is the account of the user who opened the WebSocket still active? Check this for use after onOpen. */
+    boolean isUserActive(ExecutionContextImpl eci) {
+        if (userId == null) return false
+        return UserFacadeImpl.isAccountActive(eci.entityFacade.find("moqui.security.UserAccount").condition("userId", userId)
+                .useCache(true).disableAuthz().one())
+    }
+    void closeInactive() {
+        session?.close(new CloseReason(CloseReason.CloseCodes.VIOLATED_POLICY, "User account or permission no longer active"))
     }
 
     @Override

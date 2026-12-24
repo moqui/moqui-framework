@@ -60,6 +60,8 @@ import org.eclipse.jetty.io.ClientConnector;
 import org.eclipse.jetty.util.ssl.SslContextFactory;
 
 import org.moqui.BaseException;
+import org.moqui.context.ExecutionContext;
+import org.moqui.context.WebFacade;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -415,6 +417,19 @@ public class WebUtilities {
         }
     }
 
+    /** True if the value is that of the parameter with this name in the current web request, if there is one */
+    public static boolean isRequestParameter(ExecutionContext ec, String name, Object value) {
+        WebFacade web = ec != null ? ec.getWeb() : null;
+        return web != null && value != null && web.getRequestParameters().get(name) == value;
+    }
+
+    /** True if the browser reports (in the Sec-Fetch-Site header) that a page of another site started the request. False for clients
+     * that don't send the header. */
+    public static boolean isOtherSiteRequest(HttpServletRequest request) {
+        String fetchSite = request != null ? request.getHeader("Sec-Fetch-Site") : null;
+        return fetchSite != null && !fetchSite.isEmpty() && !"same-origin".equals(fetchSite) && !"none".equals(fetchSite);
+    }
+
     /**
      * True if url is a same-origin path or absolute URL safe to use as a post-login redirect.
      * Relative paths must start with a single slash (not //). Absolute http(s) URLs must match configuredHost
@@ -476,6 +491,13 @@ public class WebUtilities {
         return !containsIsoControl(name);
     }
 
+    /** True if a path or location has a parent (..) segment; backslash and encoded characters are treated as plain ones. Null-safe. */
+    public static boolean hasParentSegment(String path) {
+        if (path == null) return false;
+        String plain = path.replaceAll("(?i)%2e", ".").replaceAll("(?i)%2f|%5c|\\\\", "/");
+        return plain.matches("(?s)(.*/)?\\.\\.([/#?].*)?");
+    }
+
     /** Last segment of a client filename; backslash treated as a separator. Null-safe. */
     public static String lastPathSegment(String name) {
         if (name == null) return null;
@@ -499,8 +521,8 @@ public class WebUtilities {
 
     /** UserAccount fields that control authentication and identity. Generic REST drops these unless the caller is ADMIN. */
     public static final Set<String> USER_ACCOUNT_IDENTITY_FIELDS = new HashSet<>(Arrays.asList(
-            "disabled", "username", "emailAddress", "ipAllowed", "externalAuthId", "requirePasswordChange",
-            "hasLoggedOut", "disabledDateTime", "successiveFailedLogins"));
+            "disabled", "username", "emailAddress", "partyId", "ipAllowed", "externalUserId", "publicKey", "requirePasswordChange",
+            "hasLoggedOut", "disabledDateTime", "successiveFailedLogins", "terminateDate", "passwordHint", "resetPasswordSetDate"));
 
     private static final Set<String> CREDENTIAL_PARAMETER_NAMES_LC = new HashSet<>(Arrays.asList(
             "password", "oldpassword", "newpassword", "newpasswordverify", "currentpassword",

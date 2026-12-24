@@ -35,6 +35,7 @@ import org.apache.shiro.web.subject.WebSubjectContext
 import org.apache.shiro.web.subject.support.DefaultWebSubjectContext
 import org.apache.shiro.web.session.HttpServletSession
 
+import org.moqui.context.ArtifactAuthorizationException
 import org.moqui.context.ArtifactExecutionInfo
 import org.moqui.context.AuthenticationRequiredException
 import org.moqui.context.SecondFactorRequiredException
@@ -57,6 +58,10 @@ import org.slf4j.LoggerFactory
 class UserFacadeImpl implements UserFacade {
     protected final static Logger logger = LoggerFactory.getLogger(UserFacadeImpl.class)
     protected final static Set<String> allUserGroupIdOnly = new HashSet(["ALL_USERS"])
+    /** Time to enter an authentication code or change the password after the password was verified, 30 minutes */
+    protected final static long preAuthcMillis = 30L * 60L * 1000L
+    protected final static List<String> preAuthcAttributes = ["moquiPreAuthcUsername", "moquiPreAuthcTime", "moquiPreAuthcPasswordReset",
+            "moquiAuthcFactorRequired", "moquiPasswordChangeRequired", "moquiExpiredCredentials"]
 
     protected ExecutionContextImpl eci
     protected Timestamp effectiveTime = (Timestamp) null
@@ -112,18 +117,11 @@ class UserFacadeImpl implements UserFacade {
                 }
             }
 
-            // user found in session so no login needed, but make sure hasLoggedOut != "Y"
-            EntityValue userAccount = (EntityValue) null
-            if (sesUsername != null && !sesUsername.isEmpty()) {
-                EntityCondition usernameCond = eci.entityFacade.getConditionFactory()
-                        .makeCondition("username", EntityCondition.ComparisonOperator.EQUALS, sesUsername).ignoreCase()
-                userAccount = eci.getEntity().find("moqui.security.UserAccount")
-                        .condition(usernameCond).useCache(false).disableAuthz().one()
-            }
-
-            if (userAccount != null && "Y".equals(userAccount.getNoCheckSimple("hasLoggedOut"))) {
+            // user found in session so no login needed, but make sure the user can still use the session
+            String endReason = getSessionEndReason(sesUsername)
+            if (endReason != null) {
                 // logout user through Shiro, invalidate session, continue
-                logger.info("User ${sesUsername} is authenticated in session but hasLoggedOut elsewhere, logging out")
+                logger.info("User ${sesUsername} is authenticated in session but ${endReason}, logging out")
                 webSubject.logout()
                 // Shiro invalidates session, but make sure just in case
                 HttpSession oldSession = request.getSession(false)
@@ -142,6 +140,7 @@ class UserFacadeImpl implements UserFacade {
                 popUser()
             }
         }
+        checkPreAuthc()
 
         this.visitId = session.getAttribute("moqui.visitId")
 
@@ -157,9 +156,10 @@ class UserFacadeImpl implements UserFacade {
             if (indexOfColon > 0) {
                 String username = basicAuthAsString.substring(0, indexOfColon)
                 String password = basicAuthAsString.substring(indexOfColon + 1)
-                this.loginUser(username, password)
+                // attribute used by MoquiProxyServlet
+                if (this.loginUser(username, password)) request.setAttribute("moqui.request.authorization.used", "true")
             } else {
-                logger.warn("For HTTP Basic Authorization got bad credentials string. Base64 encoded is [${basicAuthEncoded}] and after decoding is [${basicAuthAsString}].")
+                logger.warn("For HTTP Basic Authorization got bad credentials string, no username and password separated by a colon")
             }
         }
         if (currentInfo.username == null && (request.getHeader("api_key") || request.getHeader("login_key"))) {
@@ -288,7 +288,7 @@ class UserFacadeImpl implements UserFacade {
         // WebSocket handshake request is the HTTP upgrade request so this will be the original session
         // login user from value in session
         Subject webSubject = makeEmptySubject()
-        if (webSubject.isAuthenticated()) {
+        if (webSubject.isAuthenticated() && getSessionEndReason((String) webSubject.getPrincipal()) == null) {
             // effectively login the user
             pushUserSubject(webSubject)
             if (logger.traceEnabled) logger.trace("For new request found user [${username}] in the session")
@@ -306,7 +306,7 @@ class UserFacadeImpl implements UserFacade {
                 String password = basicAuthAsString.substring(basicAuthAsString.indexOf(":") + 1)
                 this.loginUser(username, password)
             } else {
-                logger.warn("For HTTP Basic Authorization got bad credentials string. Base64 encoded is [${basicAuthEncoded}] and after decoding is [${basicAuthAsString}].")
+                logger.warn("For HTTP Basic Authorization got bad credentials string, no username and password separated by a colon")
             }
         }
         if (currentInfo.username == null && (headers.api_key || headers.login_key)) {
@@ -322,12 +322,77 @@ class UserFacadeImpl implements UserFacade {
         resetToAnonymous()
         this.session = session
         Subject webSubject = makeEmptySubject()
-        if (webSubject.isAuthenticated()) {
+        if (webSubject.isAuthenticated() && getSessionEndReason((String) webSubject.getPrincipal()) == null) {
             // effectively login the user
             pushUserSubject(webSubject)
             if (logger.traceEnabled) logger.trace("For new request found user [${username}] in the session")
         } else {
             if (logger.traceEnabled) logger.trace("For new request NO user authenticated in the session")
+        }
+    }
+
+    /** Can the account be used by a user already logged in? False if permanently disabled or terminated. An account disabled for a
+     * time after failed logins (with a disabledDateTime) is only disabled for new logins. */
+    static boolean isAccountActive(EntityValue userAccount) {
+        if (userAccount == null) return false
+        if ("Y".equals(userAccount.getNoCheckSimple("disabled")) && userAccount.getNoCheckSimple("disabledDateTime") == null) return false
+        Timestamp terminateDate = (Timestamp) userAccount.getNoCheckSimple("terminateDate")
+        return terminateDate == (Timestamp) null || System.currentTimeMillis() <= terminateDate.getTime()
+    }
+    protected EntityValue findUserAccount(String username) {
+        if (username == null || username.isEmpty()) return null
+        EntityCondition usernameCond = eci.entityFacade.getConditionFactory()
+                .makeCondition("username", EntityCondition.ComparisonOperator.EQUALS, username).ignoreCase()
+        return eci.getEntity().find("moqui.security.UserAccount").condition(usernameCond).useCache(false).disableAuthz().one()
+    }
+    /** Returns null if the user logged in to the current session can still use it, otherwise text for the reason why not */
+    protected String getSessionEndReason(String sesUsername) {
+        EntityValue userAccount = findUserAccount(sesUsername)
+        if (userAccount != null) {
+            if ("Y".equals(userAccount.getNoCheckSimple("hasLoggedOut"))) return "hasLoggedOut elsewhere"
+            if (!isAccountActive(userAccount)) return "account is disabled or terminated"
+        }
+
+        // logged in with a login key? an expired key is deleted later so only look for it before that
+        String hashedKey = (String) session.getAttribute("moqui.login.key")
+        if (hashedKey != null) {
+            long nowTime = System.currentTimeMillis()
+            Timestamp sesThruDate = (Timestamp) session.getAttribute("moqui.login.key.thruDate")
+            if (sesThruDate == (Timestamp) null || nowTime <= sesThruDate.getTime()) {
+                EntityValue userLoginKey = eci.getEntity().find("moqui.security.UserLoginKey")
+                        .condition("loginKey", hashedKey).disableAuthz().one()
+                Timestamp thruDate = userLoginKey?.getTimestamp("thruDate")
+                if (userLoginKey == null || (thruDate != (Timestamp) null && nowTime > thruDate.getTime()))
+                    return "login key was removed"
+            }
+        }
+        return null
+    }
+
+    /** Remember in the session a user with a valid password who needs an authentication code or password change to login.
+     * @param passwordReset True if done with a reset password, may only be used to change the password */
+    void setPreAuthc(String username, boolean passwordReset) {
+        if (eci.web == null) return
+        Map<String, Object> sessionAttributes = eci.web.sessionAttributes
+        sessionAttributes.put("moquiPreAuthcUsername", username)
+        sessionAttributes.put("moquiPreAuthcTime", System.currentTimeMillis())
+        if (passwordReset) sessionAttributes.put("moquiPreAuthcPasswordReset", "true")
+        else sessionAttributes.remove("moquiPreAuthcPasswordReset")
+    }
+    /** Clear pre-authentication after preAuthcMillis or when the user's password was changed since */
+    protected void checkPreAuthc() {
+        String username = (String) session.getAttribute("moquiPreAuthcUsername")
+        if (username == null || username.isEmpty()) return
+        long nowTime = System.currentTimeMillis()
+        Long preAuthcTime = (Long) session.getAttribute("moquiPreAuthcTime")
+        if (preAuthcTime == null) {
+            session.setAttribute("moquiPreAuthcTime", nowTime)
+            return
+        }
+        Timestamp passwordSetDate = findUserAccount(username)?.getTimestamp("passwordSetDate")
+        if (nowTime - preAuthcTime.longValue() > preAuthcMillis ||
+                (passwordSetDate != (Timestamp) null && passwordSetDate.getTime() > preAuthcTime.longValue())) {
+            for (String attrName in preAuthcAttributes) session.removeAttribute(attrName)
         }
     }
 
@@ -382,6 +447,9 @@ class UserFacadeImpl implements UserFacade {
         currentInfo.currencyUomId = uomId
     }
 
+    /** Preferences for the system, from a system property or a user group only and never from the user's own preferences */
+    static final Set<String> GROUP_PREFERENCE_KEYS = new HashSet<>(["mantle.content.root", "mantle.content.large.root"])
+
     @Override String getPreference(String preferenceKey) {
         String userId = getUserId()
         return getPreference(preferenceKey, userId)
@@ -397,7 +465,8 @@ class UserFacadeImpl implements UserFacade {
         }
         if (sysPropVal != null && !sysPropVal.isEmpty()) return sysPropVal
 
-        EntityValue up = userId != null ? eci.entityFacade.fastFindOne("moqui.security.UserPreference", true, true, userId, preferenceKey) : null
+        EntityValue up = userId != null && !GROUP_PREFERENCE_KEYS.contains(preferenceKey) ?
+                eci.entityFacade.fastFindOne("moqui.security.UserPreference", true, true, userId, preferenceKey) : null
         if (up == null) {
             // try UserGroupPreference
             EntityList ugpList = eci.getEntity().find("moqui.security.UserGroupPreference")
@@ -438,6 +507,7 @@ class UserFacadeImpl implements UserFacade {
                 EntityValue upref = (EntityValue) uprefList.get(i)
                 String prefKey = (String) upref.getNoCheckSimple("preferenceKey")
                 if (hasKeyFilter && !prefKey.matches(keyRegexp)) continue
+                if (GROUP_PREFERENCE_KEYS.contains(prefKey)) continue
                 String prefValue = (String) upref.getNoCheckSimple("preferenceValue")
                 if (prefValue != null && !prefValue.isEmpty()) prefMap.put(prefKey, prefValue)
             }
@@ -449,6 +519,8 @@ class UserFacadeImpl implements UserFacade {
     @Override void setPreference(String preferenceKey, String preferenceValue) {
         String userId = getUserId()
         if (!userId) throw new IllegalStateException("Cannot set preference with key ${preferenceKey}, no user logged in.")
+        if (GROUP_PREFERENCE_KEYS.contains(preferenceKey))
+            throw new ArtifactAuthorizationException("Preference ${preferenceKey} is not a user preference, set it for a user group")
         boolean alreadyDisabled = eci.getArtifactExecution().disableAuthz()
         boolean beganTransaction = eci.transaction.begin(null)
         try {
@@ -668,6 +740,7 @@ class UserFacadeImpl implements UserFacade {
         if (eci.web != null) {
             // this ensures that after correctly logging in, a previously attempted login user's "Second Factor" screen isn't displayed
             eci.web.sessionAttributes.remove("moquiPreAuthcUsername")
+            eci.web.sessionAttributes.remove("moquiPreAuthcPasswordReset")
             eci.web.sessionAttributes.remove("moquiAuthcFactorRequired")
         }
 
@@ -679,6 +752,8 @@ class UserFacadeImpl implements UserFacade {
             // do this first so that the rest will be done as this user
             // just in case there is already a user authenticated push onto a stack to remember
             pushUserSubject(loginSubject)
+            // the key for an earlier login in the session, set again after this by loginUserKey()
+            if (session != null) session.removeAttribute("moqui.login.key")
 
             // after successful login trigger the after-login actions
             if (eci.getWebImpl() != null) {
@@ -692,21 +767,21 @@ class UserFacadeImpl implements UserFacade {
         } catch (SecondFactorRequiredException ae) {
             if (eci.web != null) {
                 // This makes the session realize the this user needs to verify login with an authentication factor
-                eci.web.sessionAttributes.put("moquiPreAuthcUsername", username)
+                setPreAuthc(username, false)
                 eci.web.sessionAttributes.put("moquiAuthcFactorRequired", "true")
             }
             // don't add this particular error, causes problems when this is followed immediately by an attempt to verify a submitted code in the same tx: eci.messageFacade.addError(ae.message)
             return false
         } catch (PasswordChangeRequiredException ae) {
             if (eci.web != null) {
-                eci.web.sessionAttributes.put("moquiPreAuthcUsername", username)
+                setPreAuthc(username, false)
                 eci.web.sessionAttributes.put("moquiPasswordChangeRequired", "true")
             }
             eci.messageFacade.addError(ae.message)
             return false
         } catch (ExpiredCredentialsException ae) {
             if (eci.web != null) {
-                eci.web.sessionAttributes.put("moquiPreAuthcUsername", username)
+                setPreAuthc(username, false)
                 eci.web.sessionAttributes.put("moquiExpiredCredentials", "true")
             }
             eci.messageFacade.addError(ae.message)
@@ -786,7 +861,13 @@ class UserFacadeImpl implements UserFacade {
         // login user with internalLoginUser()
         EntityValue userAccount = eci.getEntity().find("moqui.security.UserAccount")
                 .condition("userId", userLoginKey.userId).disableAuthz().one()
-        return internalLoginUser(userAccount.getString("username"))
+        boolean loggedIn = internalLoginUser(userAccount.getString("username"))
+        // see getSessionEndReason()
+        if (loggedIn && session != null) {
+            session.setAttribute("moqui.login.key", hashedKey)
+            session.setAttribute("moqui.login.key.thruDate", thruDate)
+        }
+        return loggedIn
     }
     @Override String getLoginKey() {
         return getLoginKey(eci.ecfi.getLoginKeyExpireHours())

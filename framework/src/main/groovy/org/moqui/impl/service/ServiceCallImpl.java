@@ -16,6 +16,7 @@ package org.moqui.impl.service;
 import org.moqui.context.ArtifactExecutionInfo;
 import org.moqui.impl.context.ArtifactExecutionInfoImpl;
 import org.moqui.impl.context.ExecutionContextImpl;
+import org.moqui.impl.service.runner.EntityAutoServiceRunner;
 import org.moqui.service.ServiceCall;
 import org.moqui.service.ServiceException;
 
@@ -32,6 +33,7 @@ public class ServiceCallImpl implements ServiceCall {
     protected String serviceName = null;
     protected String serviceNameNoHash = null;
     protected Map<String, Object> parameters = new HashMap<>();
+    protected boolean contextParameters = false;
 
     public ServiceCallImpl(ServiceFacadeImpl sfi) { this.sfi = sfi; }
 
@@ -116,6 +118,8 @@ public class ServiceCallImpl implements ServiceCall {
             parameters = sd.convertValidateCleanParameters(parameters, eci);
             // if error(s) in parameters, return now with no results
             if (eci.getMessage().hasError()) return;
+        } else if (!"delete".equals(verb) && eci.getEntityFacade().isEntityDefined(noun)) {
+            parameters = EntityAutoServiceRunner.getEntityParameters(eci, eci.getEntityFacade().getEntityDefinition(noun), parameters, contextParameters);
         }
 
 

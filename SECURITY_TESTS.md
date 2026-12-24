@@ -122,6 +122,13 @@ The two runners cannot share the database at the same time (Moqui locks `btm2.tl
 | `/fop` `filename` with a quote does not split `Content-Disposition`; `contentType` is PDF/PS only | A03 | N/A | `test_a01_more.py` |
 | Permanently disabled account stays disabled after failed logins and password changes | A07 | `SecurityAuthnTests` | N/A |
 | Second factor code replaces the old password only for the pre-authenticated account; invalid login codes count as failed logins | A07 | `SecurityAuthnTests` | N/A |
+| Account active for a logged in user: disabled, disabled for a time, and terminate date | A07 | `SecurityAuthnTests` | N/A |
+| Reset password with a second factor code changes the password | A07 | `SecurityAuthnTests` | N/A |
+| `ipAllowed` is the same for login and password change | A07 | `SecurityAuthnTests` | N/A |
+| Addresses for authentication codes are shown in full once logged in | A07 | `SecurityAuthnTests` | N/A |
+| Request started by another site, by `Sec-Fetch-Site` | A01 | `SecurityMisconfigTests` | N/A |
+| User with entity access saves a form with a field, attribute and options | A05 | `SecurityIntegrityTests` | N/A |
+| `update#UserAccount` through its screen changes name and email address (positive control) | A01 | `SecurityIntegrityTests` | N/A |
 | Saved find and column transitions need a user and the session token, and use only the user's own records | A01 | `SavedFindTests` | `test_saved_find.py` |
 | Scheduled saved find renders with the authorization of its user | A01 | `SavedFindTests` | N/A |
 | Caches keyed by request paths have a size limit | A02 | `SavedFindTests` | N/A |

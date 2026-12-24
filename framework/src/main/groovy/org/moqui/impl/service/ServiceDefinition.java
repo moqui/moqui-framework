@@ -401,6 +401,13 @@ public class ServiceDefinition {
             Object parameterValue = hasParameter ? parameters.get(parameterName) : null;
             if (hasParameter && parametersCopy != null) parametersCopy.remove(parameterName);
 
+            // records are passed by other services, for a direct call the service looks them up by ID
+            if (!ObjectUtilities.isEmpty(parameterValue) && !parameterInfo.isEntityTypeMatch(parameterValue) &&
+                    eci.artifactExecutionFacade.isDirectWebCall()) {
+                logger.warn("Not using value for parameter " + namePrefix + parameterName + " of service " + serviceName + ", is not a " + parameterInfo.type);
+                parameterValue = null;
+            }
+
             boolean parameterIsEmpty;
             boolean isString = false;
             boolean isCollection = false;

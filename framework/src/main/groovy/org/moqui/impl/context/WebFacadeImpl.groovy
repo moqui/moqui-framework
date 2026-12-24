@@ -172,6 +172,10 @@ class WebFacadeImpl implements WebFacade {
                 if (item.isFormField()) {
                     addValueToMultipartParameterMap(item.getFieldName(), item.getString(StandardCharsets.UTF_8))
                 } else {
+                    if (WebUtilities.hasParentSegment(item.getName())) {
+                        logger.warn("Found upload file with a relative path ${item.getName()}")
+                        throw new WebMediaTypeException("File name ${item.getName()} not allowed")
+                    }
                     if (!uploadExecutableAllow) {
                         if (WebUtilities.isExecutable(item)) {
                             logger.warn("Found executable upload file ${item.getName()}")
@@ -421,8 +425,8 @@ class WebFacadeImpl implements WebFacade {
         return requestParameters
     }
     @Override Map<String, Object> getSecureRequestParameters() {
+        // NOTE: only parameters in the body of this request, not savedParameters which may be from a URL
         ContextStack cs = new ContextStack(false)
-        if (savedParameters) cs.push(savedParameters)
         if (multiPartParameters) cs.push(multiPartParameters)
         if (jsonParameters) cs.push(jsonParameters)
 
@@ -1375,7 +1379,9 @@ class WebFacadeImpl implements WebFacade {
         // merge existing moqui.saved.parameters if there are any, valid for current request only as WebFacadeImpl() constructors removes this session attribute if has value
         Map currentSavedParameters = (Map) request.session.getAttribute("moqui.saved.parameters")
         if (currentSavedParameters) parms.putAll(currentSavedParameters)
-        if (requestParameters) parms.putAll(requestParameters)
+        // for a request started by another site only keep what was already saved
+        Map requestParms = WebUtilities.isOtherSiteRequest(request) ? savedParameters : requestParameters
+        if (requestParms) parms.putAll(requestParms)
         // don't include attributes, end up with internal stuff in URL parameters: if (requestAttributes) parms.putAll(requestAttributes)
         if (!"production".equals(System.getProperty("instance_purpose")))
             WebUtilities.testSerialization("moqui.saved.parameters", parms)

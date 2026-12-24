@@ -625,6 +625,61 @@ class SecurityIntegrityTests extends Specification {
         ec.message.clearAll()
     }
 
+    def "user with entity access saves a form with field, attribute and options"() {
+        given:
+        SecurityTestSupport.login(ec, SecurityTestSupport.ENT_ALL_USERNAME, SecurityTestSupport.ENT_ALL_PASSWORD)
+        ec.message.clearAll()
+        when:
+        ec.entity.makeValue("moqui.screen.form.DbForm").setAll([formId:"SEC_TEST_FORM", description:"Test form"]).create()
+        ec.entity.makeValue("moqui.screen.form.DbFormField").setAll([formId:"SEC_TEST_FORM", fieldName:"favoriteColor",
+                title:"Favorite color of \${userFullName}", fieldTypeEnumId:"DBFFT_drop-down", layoutSequenceNum:1]).create()
+        ec.entity.makeValue("moqui.screen.form.DbFormFieldAttribute").setAll([formId:"SEC_TEST_FORM", fieldName:"favoriteColor",
+                attributeName:"allow-empty", value:"true"]).create()
+        ec.entity.makeValue("moqui.screen.form.DbFormFieldOption").setAll([formId:"SEC_TEST_FORM", fieldName:"favoriteColor",
+                sequenceNum:1, keyValue:"blue", text:"Blue (like the sky)"]).create()
+        def field = ec.entity.find("moqui.screen.form.DbFormField").condition([formId:"SEC_TEST_FORM", fieldName:"favoriteColor"]).one()
+        field.set("title", "Favorite color?").update()
+        field = ec.entity.find("moqui.screen.form.DbFormField").condition([formId:"SEC_TEST_FORM", fieldName:"favoriteColor"]).one()
+        then:
+        !ec.user.hasPermission("GROOVY_SHELL_WEB")
+        field.title == "Favorite color?"
+        ec.entity.find("moqui.screen.form.DbFormFieldAttribute").condition("formId", "SEC_TEST_FORM").one().value == "true"
+        ec.entity.find("moqui.screen.form.DbFormFieldOption").condition("formId", "SEC_TEST_FORM").one().text == "Blue (like the sky)"
+        cleanup:
+        SecurityTestSupport.withAuthzDisabled(ec) {
+            for (String entityName in ["DbFormFieldOption", "DbFormFieldAttribute", "DbFormField", "DbForm"])
+                ec.entity.find("moqui.screen.form." + entityName).condition("formId", "SEC_TEST_FORM").deleteAll()
+        }
+        SecurityTestSupport.logout(ec)
+        ec.message.clearAll()
+    }
+
+    def "update UserAccount changes name and email address"() {
+        given:
+        String uid = SecurityTestSupport.userIdForUsername(ec, SecurityTestSupport.NONE_USERNAME)
+        def before = null
+        SecurityTestSupport.withAuthzDisabled(ec) { before = ec.entity.find("moqui.security.UserAccount").condition("userId", uid).one() }
+        SecurityTestSupport.login(ec, "john.doe", "moqui")
+        ec.message.clearAll()
+        when:
+        def str = SecurityTestSupport.systemScreenTest(ec).render("Security/UserAccount/UserAccountDetail/updateUserAccount",
+                SecurityTestSupport.csrfParams(ec, [userId:uid, userFullName:"Changed Name", emailAddress:"sec.none.changed@example.com"]), "post")
+        def after = null
+        SecurityTestSupport.withAuthzDisabled(ec) { after = ec.entity.find("moqui.security.UserAccount").condition("userId", uid).one() }
+        then:
+        !str.errorMessages
+        after.userFullName == "Changed Name"
+        after.emailAddress == "sec.none.changed@example.com"
+        after.username == SecurityTestSupport.NONE_USERNAME
+        cleanup:
+        SecurityTestSupport.withAuthzDisabled(ec) {
+            ec.service.sync().name("update#moqui.security.UserAccount")
+                    .parameters([userId:uid, userFullName:before.userFullName, emailAddress:before.emailAddress]).call()
+        }
+        SecurityTestSupport.logout(ec)
+        ec.message.clearAll()
+    }
+
     def "denied entity find writes ArtifactAuthzFailure"() {
         given:
         String uid = SecurityTestSupport.userIdForUsername(ec, SecurityTestSupport.ENT_VIEW_USERNAME)
