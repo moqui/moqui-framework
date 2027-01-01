@@ -126,6 +126,16 @@ Mantle, SimpleScreens and applications:
 - A shipment is not cancelled with its receipts when they are on an invoice or the return has its response.
 - `issue#Asset` and `move#AssetReservation` need an asset of the same product. Accounting settings are only for internal
   organizations. A cloned product has its own content files.
+- Depreciation of fixed assets is different for some assets from the next month posted on; posted months are not changed.
+  Years now run between the anniversaries of `Asset.expectedEndOfLife` and always have 12 months.
+  - An end of life on Dec 31 for an asset acquired on Jan 1 is now the end of a whole year: 2027-01-01 to 2031-12-31 is 5 years,
+    was 4, so monthly amounts are lower. An end of life on Jan 1 is no longer a year short for users in a time zone behind the server.
+  - With double declining balance and an end of life in January or in the last days of a month, the amount now goes down each year;
+    it stayed at that of the first year. For an asset in service this is corrected from its posted months
+    (`AssetDepreciation`) when the next month is posted.
+  - With sum of years digits nothing is posted after the end of life, it was a negative amount from a year after it on.
+  - The last month includes the cents left from rounding.
+  - What was posted too much is not reversed, those assets have lower amounts or are fully depreciated before their end of life.
 - New property `mantle_record_access_check`, for users with the user or active organization entity filters: records named in
   a service called directly from a screen or REST that the filters hide from the user.
   - `log` (default in 4.0.x): the service runs, and there is a line in the log with the user, service and records
