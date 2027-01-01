@@ -61,6 +61,15 @@ Framework and Tools:
 - `html_title`, `html_keywords` and `html_description` are text, encoded when rendered, and only come from
   actions. An add-on with its own root screen should do the same.
 
+- Values in the form macros (find options, drop-downs, hidden and date fields, parameter names) are encoded as text when rendered. Option
+  labels with HTML markup or entities are shown as they are written. An application with its own form macros should do the same.
+- `WebUtilities.encodeHtmlJsSafe()` also escapes a backslash, so text with one reads back the same in a form. It is for text, not for
+  JavaScript code.
+- The names `ec`, `sri`, `context`, `Static` and `null` are not set in the context from request parameters.
+- The location of `render-mode.text` needs a scheme, like `component://` or `dbresource://`. A plain file path or `file:` is not rendered.
+- When a screen or template has an error the page has no details (`[Template Error]`), see the log for them.
+- In `saveFilename` characters that are not valid in a file name are replaced with an underscore.
+
 User groups:
 
 - A user adds others to groups the user is in. With the `ADMIN_PASSWORD` permission also to other groups, except those

@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Future;
 
 import javax.annotation.Nonnull;
@@ -184,7 +185,7 @@ public class ExecutionContextImpl implements ExecutionContext {
         // now that we have the webFacade in place we can do init UserFacade
         userFacade.initFromHttpRequest(request, response);
         // for convenience (and more consistent code in screen actions, services, etc) add all requestParameters to the context
-        contextStack.putAll(webFacadeImpl.getRequestParameters());
+        putRequestParameters(webFacadeImpl.getRequestParameters());
         // this is the beginning of a request, so trigger before-request actions
         wfi.runBeforeRequestActions();
 
@@ -200,7 +201,14 @@ public class ExecutionContextImpl implements ExecutionContext {
     public void setWebFacade(WebFacade wf) {
         webFacade = wf;
         if (wf instanceof WebFacadeImpl) webFacadeImpl = (WebFacadeImpl) wf;
-        contextStack.putAll(webFacade.getRequestParameters());
+        putRequestParameters(webFacade.getRequestParameters());
+    }
+    /** Names of the framework that screens, actions and templates count on: a request value never takes their place. A
+     * template goes on after a line that fails, so a broken name there lets other request values through. */
+    private static final Set<String> FRAMEWORK_NAMES = Set.of("ec", "sri", "context", "Static", "null");
+    private void putRequestParameters(Map<String, Object> requestParameters) {
+        for (Map.Entry<String, Object> parameter : requestParameters.entrySet())
+            if (!FRAMEWORK_NAMES.contains(parameter.getKey())) contextStack.put(parameter.getKey(), parameter.getValue());
     }
 
     public boolean getSkipStats() {
