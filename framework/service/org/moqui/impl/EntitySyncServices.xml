@@ -167,6 +167,7 @@ along with this software (see the LICENSE.md file). If not, see
                 edl.dummyFks(dummyFks)
                 edl.useTryInsert(useTryInsert)
                 edl.restrictSensitiveEntities(true)
+                edl.recordsOnly(org.moqui.util.SystemBinding.getPropOrEnv('entity_sync_user_accounts') != 'true')
                 recordsStored = edl.load()
             ]]></script>
         </actions>
@@ -201,6 +202,10 @@ along with this software (see the LICENSE.md file). If not, see
                 import org.moqui.entity.EntityFind
                 import org.moqui.entity.EntityList
                 import org.moqui.entity.EntityListIterator
+                import org.moqui.impl.entity.EntityDefinition
+                import org.moqui.impl.entity.EntityValueBase
+                import org.moqui.impl.service.runner.EntityAutoServiceRunner
+                import org.moqui.util.WebUtilities
 
                 // TODO: current approach gets data for all time up to now - delayBufferMillis if no lastSuccessfulSyncTime
                 // TODO:    for bootstrapping, consider a better approach, maybe find oldest record and do splits from
@@ -215,11 +220,20 @@ along with this software (see the LICENSE.md file). If not, see
                 entityWriter.append("<entity-facade-xml>")
 
                 ExecutionContext ec = context.ec
+                boolean syncAccounts = org.moqui.util.SystemBinding.getPropOrEnv('entity_sync_user_accounts') == 'true'
+
+                // the same entities as put#EntitySyncData stores
+                List allowedEntityList = (entityIncludeList ?: []).findAll({ Map entryMap ->
+                    EntityDefinition ed = ec.entity.getEntityDefinition((String) entryMap.entityName)
+                    if (ed == null || !(ed.isViewEntity || WebUtilities.isRestrictedGenericEntity(ed.getFullEntityName()))) return true
+                    ec.logger.warn("Entity ${entryMap.entityName} is not available for entity sync, leaving it out")
+                    return false
+                })
 
                 recordCount = 0
                 // ec.logger.warn("======== recordThreshold=${recordThreshold}, splitThruLong=${splitThruLong}, maxSyncLong=${maxSyncLong}, beforeMaxSync=${splitThruLong <= maxSyncLong}, entityIncludeList=${entityIncludeList}")
                 while (recordCount < recordThreshold && splitThruLong <= maxSyncLong) {
-                    for (Map entryMap in entityIncludeList) {
+                    for (Map entryMap in allowedEntityList) {
                         EntityFind find = ec.entity.find((String) entryMap.entityName)
                         find.condition("lastUpdatedStamp", EntityCondition.GREATER_THAN, new Timestamp(splitFromLong))
                         find.condition("lastUpdatedStamp", EntityCondition.LESS_THAN_EQUAL_TO, new Timestamp(splitThruLong))
@@ -239,7 +253,16 @@ along with this software (see the LICENSE.md file). If not, see
                         if (currentCount > 0) {
                             find.iterator().withCloseable ({resultEli ->
                                 int levels = entryMap.dependents ? 2 : 0
-                                resultEli.writeXmlText((Writer) entityWriter, null, levels)
+                                EntityDefinition ed = ec.entity.getEntityDefinition((String) entryMap.entityName)
+                                EntityValueBase ev
+                                while ((ev = (EntityValueBase) resultEli.next()) != null) {
+                                    Map plainMap = EntityAutoServiceRunner.removeRestrictedNested(ec.entity, ed, ev.getPlainValueMap(levels), !syncAccounts)
+                                    if (!syncAccounts && WebUtilities.isUserAccountEntity(ed.getFullEntityName())) {
+                                        WebUtilities.removeUserAccountSecretsFromMap(plainMap)
+                                        WebUtilities.removeUserAccountIdentityFromMap(plainMap)
+                                    }
+                                    EntityValueBase.writePlainMapXmlText((Writer) entityWriter, null, ed, plainMap)
+                                }
                             })
                         }
                     }

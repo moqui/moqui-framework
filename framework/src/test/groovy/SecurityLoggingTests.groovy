@@ -59,4 +59,17 @@ class SecurityLoggingTests extends Specification {
         hist.successfulLogin == "N"
         hist.passwordUsed == null
     }
+
+    def "the request log stores no key in an address"() {
+        expect:
+        org.moqui.impl.context.ContextJavaUtil.ArtifactHitInfo.maskUrlSecrets(url) == stored
+        where:
+        url                                        | stored
+        'https://a.com/x?id=1&api_key=abc&b=2#t'   | 'https://a.com/x?id=1&api_key=***&b=2#t'
+        'https://a.com/x?login_key=abc'            | 'https://a.com/x?login_key=***'
+        'https://a.com/x?newPassword=a$1b'         | 'https://a.com/x?newPassword=***'
+        'https://a.com/x?id=1'                     | 'https://a.com/x?id=1'
+        'https://a.com/x'                          | 'https://a.com/x'
+        null                                       | null
+    }
 }

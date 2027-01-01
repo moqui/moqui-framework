@@ -19,6 +19,7 @@ import org.moqui.util.WebUtilities
 @CompileStatic
 class UserSecurityChecks {
     static final String DEFAULT_PRIVILEGED_GROUPS = "ADMIN,ADMIN_ADV"
+    static final String DEFAULT_APPLICATION_ADMIN_GROUPS = "MarbleErpAdmin,POP_COMMERCE_ADMIN,HIVE_MIND_ADMIN"
     static final String DEFAULT_SEALED_PERMISSIONS =
             "GROOVY_SHELL_WEB,SQL_RUNNER_WEB,SERVICE_LOAD_RUNNER,ADMIN_LOGIN_AS,ADMIN_PASSWORD,ElasticRemote,KibanaRemote,REST_SCHEMA"
 
@@ -46,6 +47,13 @@ class UserSecurityChecks {
         return WebUtilities.csvIdSet(raw)
     }
 
+    /** Administrator groups of applications, managed by their members and users with the ADMIN_PASSWORD permission */
+    static Set<String> applicationAdminGroups() {
+        String raw = SystemBinding.getPropOrEnv("user_application_admin_groups")
+        if (raw == null) raw = DEFAULT_APPLICATION_ADMIN_GROUPS
+        return WebUtilities.csvIdSet(raw)
+    }
+
     static Set<String> sealedPermissions() {
         String raw = SystemBinding.getPropOrEnv("user_sealed_permissions")
         if (raw == null || raw.isEmpty()) raw = DEFAULT_SEALED_PERMISSIONS
@@ -56,10 +64,35 @@ class UserSecurityChecks {
         if (userGroupId == null || userGroupId.isEmpty()) return
         ExecutionContextImpl eci = (ExecutionContextImpl) ec
         if (eci.artifactExecutionFacade.authzDisabled) return
-        if (!privilegedGroups().contains(userGroupId)) return
+        if (!privilegedGroups().contains(userGroupId)) {
+            if (isDirectCall(ec)) assertGroupMembership(ec, userGroupId)
+            return
+        }
         if (eci.userFacade.isInGroup(userGroupId)) return
         throw new ArtifactAuthorizationException(
                 "User is not authorized to change membership of group ${userGroupId}")
+    }
+    /** A user may add users to and remove them from: a group the user is in, a group of the same type as an application
+     * administrator group the user is in, and with the ADMIN_PASSWORD permission any group that is not privileged. */
+    static void assertGroupMembership(ExecutionContext ec, String userGroupId) {
+        if (userGroupId == null || userGroupId.isEmpty()) return
+        ExecutionContextImpl eci = (ExecutionContextImpl) ec
+        // with no current user this is part of login with an external account, etc
+        if (eci.artifactExecutionFacade.authzDisabled || !eci.userFacade.getUserId()) return
+        if (eci.userFacade.isInGroup(userGroupId)) return
+        if (!privilegedGroups().contains(userGroupId)) {
+            if (eci.userFacade.hasPermission(ACCOUNT_PERMISSION)) return
+            Set<String> adminGroups = applicationAdminGroups()
+            String groupType = getGroupType(eci, userGroupId)
+            if (groupType && !adminGroups.contains(userGroupId) && adminGroups.any({ String adminGroupId ->
+                    eci.userFacade.isInGroup(adminGroupId) && groupType == getGroupType(eci, adminGroupId) })) return
+        }
+        throw new ArtifactAuthorizationException(
+                "User is not authorized to change membership of group ${userGroupId}")
+    }
+    private static String getGroupType(ExecutionContextImpl eci, String userGroupId) {
+        return eci.entityFacade.find("moqui.security.UserGroup").condition("userGroupId", userGroupId)
+                .useCache(true).disableAuthz().one()?.getNoCheckSimple("groupTypeEnumId")
     }
 
     /** Login fields of an account in a privileged group are for the user of the account and members of the group to change */
@@ -75,6 +108,19 @@ class UserSecurityChecks {
             if (!isChange) return
         }
         assertPrivilegedAccount(ec, original.getNoCheckSimple("userId") as String)
+        assertApplicationAdminAccount(ec, original.getNoCheckSimple("userId") as String)
+    }
+    static void assertApplicationAdminAccount(ExecutionContext ec, String userId) {
+        ExecutionContextImpl eci = (ExecutionContextImpl) ec
+        if (!userId || eci.artifactExecutionFacade.authzDisabled) return
+        String curUserId = eci.userFacade.getUserId()
+        if (!curUserId || curUserId == userId || eci.userFacade.hasPermission(ACCOUNT_PERMISSION)) return
+        Set<String> accountGroups = eci.userFacade.getUserGroupIdSet(userId)
+        for (String userGroupId in applicationAdminGroups()) {
+            if (accountGroups.contains(userGroupId) && !eci.userFacade.isInGroup(userGroupId))
+                throw new ArtifactAuthorizationException(
+                        "User is not authorized to change the account of a member of group ${userGroupId}")
+        }
     }
     static void assertPrivilegedAccount(ExecutionContext ec, String userId) {
         if (userId == null || userId.isEmpty()) return

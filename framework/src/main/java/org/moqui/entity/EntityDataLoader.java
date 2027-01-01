@@ -96,6 +96,9 @@ public interface EntityDataLoader {
     /** If true, skip identity-admin and secret-config entities (UserLoginKey, UserGroupMember, EmailServer, ...).
      * Default false so seed/install data still loads. Used by put#EntitySyncData and Tools Data Import. */
     EntityDataLoader restrictSensitiveEntities(boolean restrict);
+    /** If true load only entity records: a service element is an error, and the login fields of UserAccount records (username,
+     * password, etc) are left out. Default false. Used by put#EntitySyncData. */
+    EntityDataLoader recordsOnly(boolean recordsOnly);
 
     EntityDataLoader csvDelimiter(char delimiter);
     EntityDataLoader csvCommentStart(char commentStart);

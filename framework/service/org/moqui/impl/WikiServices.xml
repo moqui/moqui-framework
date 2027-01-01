@@ -64,7 +64,9 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="wikiSpace == null"><return message="No space found with ID ${wikiSpaceId}"/></if>
 
             <if condition="pagePathList &amp;&amp; !pagePath"><set field="pagePath" from="pagePathList.join('/')"/></if>
-            <entity-find entity-name="moqui.resource.wiki.WikiPage" list="wikiPageList" cache="true">
+            <!-- no cache: a reader in another tx (wiki DataFeed worker) can re-cache the row
+                 between a publish and its commit, hiding the published version -->
+            <entity-find entity-name="moqui.resource.wiki.WikiPage" list="wikiPageList">
                 <econdition field-name="wikiSpaceId"/><econdition field-name="pagePath" from="pagePath ?: null"/></entity-find>
             <set field="wikiPage" from="wikiPageList ? wikiPageList[0] : null"/>
 
@@ -114,7 +116,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="createdRecord" type="Boolean"/>
         </out-parameters>
         <actions>
-            <entity-find entity-name="moqui.resource.wiki.WikiPage" list="wikiPageList" cache="true">
+            <entity-find entity-name="moqui.resource.wiki.WikiPage" list="wikiPageList"><!-- no cache: see get#PublishedWikiPageText -->
                 <econdition field-name="wikiSpaceId"/><econdition field-name="pagePath" from="pagePath ?: null"/></entity-find>
             <set field="wikiPage" from="wikiPageList ? wikiPageList[0] : null"/>
 
@@ -449,6 +451,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="wikiPageId"/>
             <parameter name="pagePath"/>
             <parameter name="encodedPagePath"/>
+            <parameter name="versionName"><description>New version created by this update, null when text unchanged or resource is unversioned</description></parameter>
         </out-parameters>
         <actions>
             <!-- <log level="warn" message="update#WikiPage wikiSpaceId=${wikiSpaceId} pageName=${pageName} parentPath=[${parentPath}]"/> -->
@@ -533,7 +536,8 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="origParentPath" from="pagePath.contains('/') ? pagePath.substring(0, pagePath.lastIndexOf('/')) : ''"/>
             <set field="origPageName" from="pagePath.contains('/') ? pagePath.substring(pagePath.lastIndexOf('/')+1) : pagePath"/>
             <!-- TODO: support change of wikiType too -->
-            <if condition="pageName &amp;&amp; (origParentPath != parentPath || origPageName != pageName)">
+            <!-- top-level page: origParentPath is '' and parentPath null, not a move -->
+            <if condition="pageName &amp;&amp; (origParentPath != (parentPath ?: '') || origPageName != pageName)">
                 <log message="update#WikiPage path ${pagePath} pageName=${pageName} origPageName=${origPageName} parentPath=${parentPath} origParentPath=${origParentPath}"/>
                 <!-- move the page file -->
                 <set field="rootPageDirRef" from="rootPageRef.findMatchingDirectory()"/>

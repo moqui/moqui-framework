@@ -299,6 +299,12 @@ along with this software (see the LICENSE.md file). If not, see
                 instead of the common default behavior of appending to an existing X-Forwarded-For header then it is fine,
                 but should generally be set to a more reliable header for the reverse-proxy used.
             </xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="trusted-proxies" type="xs:string"><xs:annotation><xs:documentation>
+                Comma-separated addresses of the reverse proxies in front of the Moqui server (may have * for a number
+                in an IPv4 address). If set the client-ip-header is used only in requests from one of these addresses,
+                and the client IP is the last address in it that is not one of these. If empty it is the first address in
+                the header, from any sender.
+            </xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 

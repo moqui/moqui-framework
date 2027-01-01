@@ -236,14 +236,14 @@ class UserFacadeImpl implements UserFacade {
                 // create and persist Visit
                 String contextPath = session.getServletContext().getContextPath()
                 String webappId = contextPath.length() > 1 ? contextPath.substring(1) : "ROOT"
-                String fullUrl = eci.webImpl.requestUrl
+                String fullUrl = ContextJavaUtil.ArtifactHitInfo.maskUrlSecrets(eci.webImpl.requestUrl)
                 fullUrl = (fullUrl.length() > 255) ? fullUrl.substring(0, 255) : fullUrl.toString()
                 String curUserAgent = request.getHeader("User-Agent") ?: ""
                 if (curUserAgent != null && curUserAgent.length() > 255) curUserAgent = curUserAgent.substring(0, 255)
                 Map<String, Object> parameters = new HashMap<String, Object>([sessionId:session.id, webappName:webappId,
                         fromDate:new Timestamp(session.getCreationTime()),
                         initialLocale:getLocale().toString(), initialRequest:fullUrl,
-                        initialReferrer:request.getHeader("Referer")?:"",
+                        initialReferrer:ContextJavaUtil.ArtifactHitInfo.maskUrlSecrets(request.getHeader("Referer"))?:"",
                         initialUserAgent:curUserAgent,
                         clientHostName:request.getRemoteHost(), clientUser:request.getRemoteUser()])
 
@@ -351,6 +351,10 @@ class UserFacadeImpl implements UserFacade {
         if (userAccount != null) {
             if ("Y".equals(userAccount.getNoCheckSimple("hasLoggedOut"))) return "hasLoggedOut elsewhere"
             if (!isAccountActive(userAccount)) return "account is disabled or terminated"
+            // Shiro keeps only the username in the session: when an account was renamed and its username given to another
+            //     account, the session of the first must not continue as the second
+            Object sessionUserId = session?.getAttribute("moqui.session.userId")
+            if (sessionUserId != null && sessionUserId != userAccount.getNoCheckSimple("userId")) return "username is used by another account now"
         }
 
         // logged in with a login key? an expired key is deleted later so only look for it before that
@@ -753,7 +757,11 @@ class UserFacadeImpl implements UserFacade {
             // just in case there is already a user authenticated push onto a stack to remember
             pushUserSubject(loginSubject)
             // the key for an earlier login in the session, set again after this by loginUserKey()
-            if (session != null) session.removeAttribute("moqui.login.key")
+            if (session != null) {
+                session.removeAttribute("moqui.login.key")
+                // see getSessionEndReason()
+                session.setAttribute("moqui.session.userId", getUserId())
+            }
 
             // after successful login trigger the after-login actions
             if (eci.getWebImpl() != null) {
@@ -816,7 +824,7 @@ class UserFacadeImpl implements UserFacade {
         if (userId != null && !userId.isEmpty()) {
             logger.info("Setting hasLoggedOut for user ${userId}")
             eci.serviceFacade.sync().name("update", "moqui.security.UserAccount")
-                    .parameters([userId:userId, hasLoggedOut:"Y"]).disableAuthz().call()
+                    .parameters([userId:userId, hasLoggedOut:"Y"]).ignorePreviousError(true).disableAuthz().call()
         }
 
         logoutLocal()
@@ -1057,19 +1065,27 @@ class UserFacadeImpl implements UserFacade {
             }
         }
 
-        String clientIpHeaderValue = null
+        String clientIpHeaderValue = null, trustedProxies = null
         if (webappName != null && !webappName.isEmpty()) {
             ExecutionContextFactoryImpl.WebappInfo webappInfo = ecfi.getWebappInfo(webappName)
             String clientIpHeader = webappInfo?.clientIpHeader
+            trustedProxies = webappInfo?.trustedProxies
             // get the header value from http or handshake request
             if (clientIpHeader != null && !clientIpHeader.isEmpty()) {
-                if (httpRequest != null) {
+                if (httpRequest != null && trustedProxies) {
+                    // from any other address the header is from the client itself
+                    if (WebUtilities.ipMatches(trustedProxies, httpRequest.getRemoteAddr()))
+                        clientIpHeaderValue = httpRequest.getHeaders(clientIpHeader)?.toList()?.join(",")
+                } else if (httpRequest != null) {
                     clientIpHeaderValue = httpRequest.getHeader(clientIpHeader)
+                } else if (handshakeRequest != null && trustedProxies) {
+                    clientIpHeaderValue = handshakeRequest.getHeaders().get(clientIpHeader)?.join(",")
                 } else if (handshakeRequest != null) {
                     clientIpHeaderValue = handshakeRequest.getHeaders().get(clientIpHeader)?.first()
                 }
 
-                if (httpRequest != null && (clientIpHeaderValue == null || clientIpHeaderValue.isEmpty())) {
+                if (httpRequest != null && (clientIpHeaderValue == null || clientIpHeaderValue.isEmpty()) &&
+                        (!trustedProxies || WebUtilities.ipMatches(trustedProxies, httpRequest.getRemoteAddr()))) {
                     logger.warn("No value found in HTTP request Client IP header ${clientIpHeader}, servlet container reports ${httpRequest.getRemoteAddr()}")
                 }
             }
@@ -1078,7 +1094,10 @@ class UserFacadeImpl implements UserFacade {
         // get first entry in header value or request's remote addr
         String clientIp = null
         if (clientIpHeaderValue != null && !clientIpHeaderValue.isEmpty()) {
-            clientIp = clientIpHeaderValue.split(",")[0].trim()
+            List<String> addressList = clientIpHeaderValue.split(",").collect({ it.trim() }).findAll({ !it.isEmpty() })
+            // each proxy adds the address it got the request from at the end: the client is the last one that is not a proxy
+            if (trustedProxies) clientIp = addressList.reverse().find({ String address -> !WebUtilities.ipMatches(trustedProxies, address) })
+            if (clientIp == null && addressList) clientIp = addressList.get(0)
         } else {
             if (httpRequest != null) {
                 clientIp = httpRequest.getRemoteAddr()
@@ -1093,6 +1112,14 @@ class UserFacadeImpl implements UserFacade {
         }
 
         return clientIp
+    }
+
+    /** True if the request came through a proxy and there is no webapp.@client-ip-header, getClientIp() is then the address of the proxy.
+     * X-Forwarded-Proto alone does not count, it has nothing about the client and a local health check may send it. */
+    static boolean isClientIpOfProxy(HttpServletRequest request, ExecutionContextFactoryImpl ecfi) {
+        String webappName = request.servletContext.getInitParameter("moqui-name")
+        if (webappName && ecfi.getWebappInfo(webappName)?.clientIpHeader) return false
+        return ["X-Forwarded-For", "X-Real-IP", "Forwarded"].any({ String name -> request.getHeader(name) })
     }
 
     static class UserInfo {
@@ -1158,7 +1185,9 @@ class UserFacadeImpl implements UserFacade {
                 currencyUomId = userAccount.currencyUomId
             } else {
                 // set defaults if no user
-                localeCache = ufi.request != null ? ufi.request.getLocale() : Locale.getDefault()
+                // a recycled Jetty request (after an async/SSE response) throws on getLocale()
+                try { localeCache = ufi.request != null ? ufi.request.getLocale() : Locale.getDefault() }
+                catch (Exception e) { localeCache = Locale.getDefault() }
                 tzCache = TimeZone.getDefault()
             }
 

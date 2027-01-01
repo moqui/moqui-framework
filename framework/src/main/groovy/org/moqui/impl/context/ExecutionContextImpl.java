@@ -225,6 +225,21 @@ public class ExecutionContextImpl implements ExecutionContext {
 
     @Override
     public void destroy() {
+        try {
+            destroyActive();
+        } finally {
+            // clear out the ECFI's reference to this as well, whatever failed before: or this ECI, with its user,
+            // stays on the pooled thread for the next request
+            ecfi.activeContext.remove();
+            ecfi.activeContextMap.remove(Thread.currentThread().threadId());
+
+            MDC.remove("moqui_userId");
+            MDC.remove("moqui_visitorId");
+        }
+
+        if (loggerDirect.isTraceEnabled()) loggerDirect.trace("ExecutionContextImpl destroyed");
+    }
+    private void destroyActive() {
         // if webFacade exists this is the end of a request, so trigger after-request actions
         if (webFacadeImpl != null) webFacadeImpl.runAfterRequestActions();
 
@@ -234,15 +249,12 @@ public class ExecutionContextImpl implements ExecutionContext {
         ecfi.resourceFacade.destroyAllInThread();
         // Drop user state on this object so a leaked ECI cannot carry a login. Do not Shiro-logout
         // (that would invalidate a still-valid HTTP session).
-        userFacade.resetToAnonymous();
-        // clear out the ECFI's reference to this as well
-        ecfi.activeContext.remove();
-        ecfi.activeContextMap.remove(Thread.currentThread().threadId());
-
-        MDC.remove("moqui_userId");
-        MDC.remove("moqui_visitorId");
-
-        if (loggerDirect.isTraceEnabled()) loggerDirect.trace("ExecutionContextImpl destroyed");
+        try {
+            userFacade.resetToAnonymous();
+        } catch (Throwable t) {
+            // e.g. a recycled Jetty request after an async/SSE response
+            loggerDirect.warn("Error resetting user to anonymous in ExecutionContext destroy", t);
+        }
     }
 
     @Override public String toString() { return "ExecutionContext"; }

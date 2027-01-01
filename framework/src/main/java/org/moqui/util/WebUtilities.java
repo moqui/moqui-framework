@@ -498,6 +498,13 @@ public class WebUtilities {
         return plain.matches("(?s)(.*/)?\\.\\.([/#?].*)?");
     }
 
+    /** Is this (already decoded) path element a single file or directory name? False with a separator in it or for a parent
+     * directory. Elements that are values, such as path parameters of a transition, may have a separator. */
+    public static boolean isPlainPathElement(String element) {
+        if (element == null) return true;
+        return element.indexOf('/') < 0 && element.indexOf('\\') < 0 && element.indexOf('\0') < 0 && !hasParentSegment(element);
+    }
+
     /** Last segment of a client filename; backslash treated as a separator. Null-safe. */
     public static String lastPathSegment(String name) {
         if (name == null) return null;
@@ -667,6 +674,20 @@ public class WebUtilities {
             if (isDnsNameForSuffix(allowDomain) && originDomain.endsWith("." + allowDomain)) return true;
         }
         return false;
+    }
+
+    /**
+     * True for a request that a browser makes from a page of another address, also a sibling subdomain: a SameSite=Lax
+     * cookie is sent from there too, so the session of the request is not proof that its user asked for it.
+     * Not every browser sends Sec-Fetch-Site with a websocket; without it the Origin header (which can be
+     * "null") is compared with the host, without the port, as cookies are for all ports. No header at all: not a
+     * browser, or a plain link.
+     */
+    public static boolean isOtherSite(String secFetchSite, String originHeader, String hostHeader) {
+        if (secFetchSite != null && !secFetchSite.trim().isEmpty())
+            return !("same-origin".equalsIgnoreCase(secFetchSite.trim()) || "none".equalsIgnoreCase(secFetchSite.trim()));
+        if (originHeader == null || originHeader.trim().isEmpty()) return false;
+        return !hostMatchesOrigin(originHost(originHeader), hostHeader);
     }
 
     private static String originHost(String originOrHost) {

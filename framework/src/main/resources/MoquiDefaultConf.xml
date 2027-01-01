@@ -38,14 +38,31 @@
         AWS Cloudfront: CloudFront-Viewer-Address (requires config in Cloudfront origin request policy)
     -->
     <default-property name="webapp_client_ip_header" value=""/>
+    <!--
+        webapp_trusted_proxies: comma-separated addresses of the proxies in front of this server, same format as
+        webapp_status_ips. Empty (default): the first address in webapp_client_ip_header is used, from any sender. When set
+        the header is used only in requests from one of these, and the last address in it that is not one of these is used.
+    -->
+    <default-property name="webapp_trusted_proxies" value=""/>
+
+    <!--
+        entity_sync_user_accounts: if true Entity Sync data may have service calls and the login fields of UserAccount
+        (username, password, email, disabled, etc), only for servers that share their users. The default is to refuse
+        data with service calls, and to leave those fields out.
+    -->
+    <default-property name="entity_sync_user_accounts" value="false"/>
 
     <!--
         user_privileged_groups: UserGroupMember create/update/delete for these groups is allowed only if the
         caller is already a member (seed/install and disableAuthz skip the check). Comma-separated group IDs.
+        user_application_admin_groups: administrator groups of applications. Their members, and users with the ADMIN_PASSWORD
+        permission, change their membership and the login fields of accounts in them, and membership of groups with
+        the same groupTypeEnumId. In general a user changes membership of groups the user is in. Comma-separated group IDs.
         user_sealed_permissions: UserGroupPermission create/update/delete for these IDs is allowed only if the
         caller already has that permission. Comma-separated permission IDs.
     -->
     <default-property name="user_privileged_groups" value="ADMIN,ADMIN_ADV"/>
+    <default-property name="user_application_admin_groups" value="MarbleErpAdmin,POP_COMMERCE_ADMIN,HIVE_MIND_ADMIN"/>
     <default-property name="user_sealed_permissions"
             value="GROOVY_SHELL_WEB,SQL_RUNNER_WEB,SERVICE_LOAD_RUNNER,ADMIN_LOGIN_AS,ADMIN_PASSWORD,ElasticRemote,KibanaRemote,REST_SCHEMA"/>
 
@@ -196,7 +213,7 @@
                 https-port="${webapp_https_port}" https-host="${webapp_http_host}" https-enabled="${webapp_https_enabled}"
                 handle-cors="${webapp_handle_cors}" allow-origins="${webapp_allow_origins}"
                 require-session-token="${webapp_require_session_token}" upload-executable-allow="${webapp_upload_executable_allow}"
-                websocket-timeout="600000" client-ip-header="${webapp_client_ip_header}">
+                websocket-timeout="600000" client-ip-header="${webapp_client_ip_header}" trusted-proxies="${webapp_trusted_proxies}">
             <!-- root and error screens for OOTB runtime directory (moqui/moqui-runtime repository) -->
             <root-screen host=".*" location="component://webroot/screen/webroot.xml"/>
             <error-screen error="unauthorized" screen-path="error/Unauthorized"/>

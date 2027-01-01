@@ -141,6 +141,9 @@ abstract class MoquiAbstractEndpoint extends Endpoint implements MessageHandler.
     void onError(Session session, Throwable thr) {
         if (thr instanceof SocketTimeoutException || (thr.getMessage() != null && thr.getMessage().toLowerCase().contains("timeout"))) {
             logger.info("Timeout in WebSocket Session ${session.getId()}, User ${userId} (${username}): ${thr.getMessage()}")
+        } else if (userId == null) {
+            // a visitor who is refused: no stack trace, anybody can cause it
+            logger.info("WebSocket Session ${session.getId()} without a login ended: ${thr.getClass().simpleName}")
         } else {
             logger.warn("Error in WebSocket Session ${session.getId()}, User ${userId} (${username})", thr)
         }

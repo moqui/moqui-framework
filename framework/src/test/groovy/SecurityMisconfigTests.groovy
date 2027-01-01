@@ -454,6 +454,19 @@ class SecurityMisconfigTests extends Specification {
         WebUtilities.webSocketOriginAllowed("https://evil.example", "localhost:8080", ["https://evil.example"], null, null)
     }
 
+    def "isOtherSite: a sibling subdomain and a hidden origin are another site"() {
+        expect:
+        WebUtilities.isOtherSite("same-site", null, "a.example.com")
+        WebUtilities.isOtherSite("cross-site", "https://a.example.com", "a.example.com")
+        WebUtilities.isOtherSite(null, "https://b.example.com", "a.example.com")
+        WebUtilities.isOtherSite(null, "null", "a.example.com")
+        WebUtilities.isOtherSite(null, "https://a.example.com", null)
+        !WebUtilities.isOtherSite("same-origin", "null", "a.example.com")
+        !WebUtilities.isOtherSite("none", null, "a.example.com")
+        !WebUtilities.isOtherSite(null, "https://A.example.com", "a.example.com:8443")
+        !WebUtilities.isOtherSite(null, null, "a.example.com")
+    }
+
     def "production remote data load is blocked only in production"() {
         given:
         String oldPurpose = System.getProperty("instance_purpose")

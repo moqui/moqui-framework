@@ -1818,7 +1818,7 @@ class ExecutionContextFactoryImpl implements ExecutionContextFactory {
         String httpPort, httpHost, httpsPort, httpsHost
         boolean httpsEnabled
         boolean requireSessionToken
-        String clientIpHeader
+        String clientIpHeader, trustedProxies
 
         WebappInfo(String webappName, ExecutionContextFactoryImpl ecfi) {
             this.webappName = webappName
@@ -1833,6 +1833,7 @@ class ExecutionContextFactoryImpl implements ExecutionContextFactory {
             httpsEnabled = "true".equals(webappNode.attribute("https-enabled"))
             requireSessionToken = !"false".equals(webappNode.attribute("require-session-token"))
             clientIpHeader = webappNode.attribute("client-ip-header")
+            trustedProxies = webappNode.attribute("trusted-proxies")?.replaceAll("\\s", "") ?: null
 
             String allowOrigins = webappNode.attribute("allow-origins")
             if (allowOrigins) for (String origin in allowOrigins.split(",")) allowOriginSet.add(origin.trim().toLowerCase())
