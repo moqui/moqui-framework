@@ -177,6 +177,21 @@ class SecurityMisconfigTests extends Specification {
     }
 
     @Unroll
+    def "request started by another site, Sec-Fetch-Site #fetchSite"() {
+        given:
+        def request = [getHeader: { String name -> name == "Sec-Fetch-Site" ? fetchSite : null }] as jakarta.servlet.http.HttpServletRequest
+        expect:
+        WebUtilities.isOtherSiteRequest(request) == otherSite
+        where:
+        fetchSite     | otherSite
+        null          | false
+        "same-origin" | false
+        "none"        | false
+        "same-site"   | true
+        "cross-site"  | true
+    }
+
+    @Unroll
     def "restricted generic entity names: #label"() {
         expect:
         WebUtilities.isRestrictedGenericEntity(name) == restricted
@@ -437,6 +452,19 @@ class SecurityMisconfigTests extends Specification {
         !WebUtilities.webSocketOriginAllowed("https://evil.example", "localhost:8080", [], null, null)
         WebUtilities.webSocketOriginAllowed("https://evil.example", "localhost:8080", ["*"], null, null)
         WebUtilities.webSocketOriginAllowed("https://evil.example", "localhost:8080", ["https://evil.example"], null, null)
+    }
+
+    def "isOtherSite: a sibling subdomain and a hidden origin are another site"() {
+        expect:
+        WebUtilities.isOtherSite("same-site", null, "a.example.com")
+        WebUtilities.isOtherSite("cross-site", "https://a.example.com", "a.example.com")
+        WebUtilities.isOtherSite(null, "https://b.example.com", "a.example.com")
+        WebUtilities.isOtherSite(null, "null", "a.example.com")
+        WebUtilities.isOtherSite(null, "https://a.example.com", null)
+        !WebUtilities.isOtherSite("same-origin", "null", "a.example.com")
+        !WebUtilities.isOtherSite("none", null, "a.example.com")
+        !WebUtilities.isOtherSite(null, "https://A.example.com", "a.example.com:8443")
+        !WebUtilities.isOtherSite(null, null, "a.example.com")
     }
 
     def "production remote data load is blocked only in production"() {

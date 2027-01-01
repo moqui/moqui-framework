@@ -1,10 +1,17 @@
 """A07 additional authn proofs."""
+import time
 import pytest
-from conftest import csrf_token, logged_in_json, require_sec_fixtures, require_sec_user, rest_login
+import requests
+from conftest import (csrf_token, logged_in_json, require_rest_login, require_sec_fixtures, require_sec_user,
+                      rest_login)
 
 MFA_USERNAME = "sec.mfa.totp"
 MFA_PASSWORD = "SecMfaTotp1!!"
 MFA_CODE = "87654321"
+CHANGE_USERNAME = "sec.pw.change"
+CHANGE_PASSWORD = "SecPwChange1!!"
+OTHER_USERNAME = "sec.pw.other"
+OTHER_PASSWORD = "SecPwOther1!!"
 
 
 def test_rest_login_wrong_password_is_401(http, base_url, require_server, username):
@@ -123,6 +130,58 @@ def test_short_password_is_rejected_over_http(http, base_url, require_server):
     body = (r.text or "").lower()
     assert "found issues with password" in body or "shorter" in body or "not updating" in body
     assert r.status_code != 302 or "login" in (r.headers.get("Location") or "").lower()
+
+
+def change_password(http, base_url, username, old_password, new_password, verify=None):
+    """Post the change password form of the Login screen in the session of http."""
+    tok = csrf_token(http.get(base_url + "/Login", timeout=10))
+    data = {"username": username, "newPassword": new_password, "newPasswordVerify": verify or new_password}
+    if old_password is not None:
+        data["oldPassword"] = old_password
+    if tok:
+        data["moquiSessionToken"] = tok
+    return http.post(base_url + "/Login/changePassword", data=data, timeout=10, allow_redirects=False)
+
+
+def session_has_user(http, base_url):
+    """Whether the session of http has a user. Logs it out."""
+    return (http.get(base_url + "/rest/logout", timeout=10).text or "").strip() == "successful"
+
+
+def test_refused_password_change_does_not_log_in(http, base_url, require_server):
+    require_sec_user(base_url, CHANGE_USERNAME, CHANGE_PASSWORD)
+    fresh = "SecPwNew%d!!" % (time.time_ns() % 1000000)
+    for old, verify in (("wrong-password1!", fresh), (None, fresh), (CHANGE_PASSWORD, fresh + "x")):
+        s = requests.Session()
+        r = change_password(s, base_url, CHANGE_USERNAME, old, fresh, verify)
+        assert "password updated" not in (r.text or "").lower()
+        assert not session_has_user(s, base_url)
+        # the password is as it was, which also clears the failed login count
+        assert logged_in_json(rest_login(requests.Session(), base_url, CHANGE_USERNAME, CHANGE_PASSWORD))
+
+
+def test_password_admin_stays_logged_in_as_themselves(http, base_url, require_server, username, password):
+    """Changes the password: skips when run again before the Gradle Security* tests set it back."""
+    require_sec_user(base_url, OTHER_USERNAME, OTHER_PASSWORD)
+    r = require_rest_login(http, base_url, username, password)
+    fresh = "SecPwAdm%d!!" % (time.time_ns() % 1000000)
+    data = {"username": OTHER_USERNAME, "oldPassword": "not-needed",
+            "newPassword": fresh, "newPasswordVerify": fresh}
+    http.post(base_url + "/Login/changePassword", data=data, headers={"X-CSRF-Token": csrf_token(r) or ""},
+              timeout=10, allow_redirects=False)
+    assert logged_in_json(rest_login(requests.Session(), base_url, OTHER_USERNAME, fresh))
+    # sec.pw.other has no authz for Tools
+    assert http.get(base_url + "/apps/tools/dashboard", timeout=10, allow_redirects=False).status_code == 200
+
+
+def test_password_change_logs_in_the_user(http, base_url, require_server):
+    """Changes the password: skips when run again before the Gradle Security* tests set it back."""
+    require_sec_user(base_url, CHANGE_USERNAME, CHANGE_PASSWORD)
+    fresh = "SecPwNew%d!!" % (time.time_ns() % 1000000)
+    change_password(http, base_url, CHANGE_USERNAME, CHANGE_PASSWORD, fresh)
+    assert session_has_user(http, base_url)
+    assert logged_in_json(rest_login(requests.Session(), base_url, CHANGE_USERNAME, fresh))
+    assert not logged_in_json(rest_login(requests.Session(), base_url, CHANGE_USERNAME, CHANGE_PASSWORD))
 
 
 def test_failed_logins_lock_dedicated_user(http, base_url, require_server):

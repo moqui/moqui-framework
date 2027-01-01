@@ -299,6 +299,12 @@ along with this software (see the LICENSE.md file). If not, see
                 instead of the common default behavior of appending to an existing X-Forwarded-For header then it is fine,
                 but should generally be set to a more reliable header for the reverse-proxy used.
             </xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="trusted-proxies" type="xs:string"><xs:annotation><xs:documentation>
+                Comma-separated addresses of the reverse proxies in front of the Moqui server (may have * for a number
+                in an IPv4 address). If set the client-ip-header is used only in requests from one of these addresses,
+                and the client IP is the last address in it that is not one of these. If empty it is the first address in
+                the header, from any sender.
+            </xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 
@@ -359,7 +365,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="change-weeks" type="xs:decimal" default="12">
                 <xs:annotation><xs:documentation>Require password change after this many months (0 means don't ever require change)</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="email-require-change" type="boolean" default="false">
-                <xs:annotation><xs:documentation>Require password change after a password reset email?</xs:documentation></xs:annotation></xs:attribute>
+                <xs:annotation><xs:documentation>Not used. The password in a reset email can only be used to change the password.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="email-expire-hours" type="xs:nonNegativeInteger" default="48">
                 <!-- TODO use in impl -->
                 <xs:annotation><xs:documentation>How long will the new password be valid from the password reset email?</xs:documentation></xs:annotation></xs:attribute>

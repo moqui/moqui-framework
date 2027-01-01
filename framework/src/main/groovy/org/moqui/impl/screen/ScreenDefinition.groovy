@@ -13,7 +13,6 @@
  */
 package org.moqui.impl.screen
 
-import groovy.json.JsonOutput
 import groovy.transform.CompileStatic
 import org.codehaus.groovy.runtime.InvokerHelper
 import org.moqui.BaseArtifactException
@@ -37,6 +36,7 @@ import org.moqui.impl.context.ExecutionContextImpl
 import org.moqui.util.ContextStack
 import org.moqui.util.MNode
 import org.moqui.util.StringUtilities
+import org.moqui.util.WebUtilities
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
@@ -709,8 +709,11 @@ class ScreenDefinition {
 
     ResourceReference getSubContentRef(List<String> pathNameList) {
         StringBuilder pathNameBldr = new StringBuilder()
-        // add the path elements that remain
-        for (String rp in pathNameList) pathNameBldr.append("/").append(rp)
+        // add the path elements that remain, each is the name of a file or directory under the screen
+        for (String rp in pathNameList) {
+            if (!WebUtilities.isPlainPathElement(rp)) return null
+            pathNameBldr.append("/").append(rp)
+        }
         String pathName = pathNameBldr.toString()
 
         ResourceReference contentRef = subContentRefByPath.get(pathName)
@@ -1046,6 +1049,12 @@ class ScreenDefinition {
             context.put("sri", sri)
             WebFacade wf = ec.getWeb()
             if (wf == null) throw new BaseArtifactException("Cannot run actions transition outside of a web request")
+            // on a screen that works without a login the visitor gets the page, not everything its actions looked up
+            String requireAuthentication = parentScreen.screenNode.attribute("require-authentication")
+            if (requireAuthentication && !"true".equals(requireAuthentication)) {
+                wf.sendError(HttpServletResponse.SC_NOT_FOUND, "Actions not available for this screen", null)
+                return defaultResponse
+            }
 
             ArrayList<String> extraPathList = sri.screenUrlInfo.extraPathNameList
             if (extraPathList != null && extraPathList.size() > 0) {
@@ -1072,7 +1081,6 @@ class ScreenDefinition {
                             response.addIntHeader('X-Page-Range-High', context.get(listName.concat("PageRangeHigh")) as int)
                         }
 
-                        logger.info("form ${partName} actions result:\n${JsonOutput.prettyPrint(JsonOutput.toJson(listObj))}")
                         wf.sendJsonResponse(listObj)
                     }
                     // TODO: else support form-single data prep once something is added
@@ -1105,9 +1113,12 @@ class ScreenDefinition {
         FormSelectColumnsTransitionItem(ScreenDefinition parentScreen) {
             super(parentScreen)
             name = "formSelectColumns"; method = "any"; location = "${parentScreen.location}.transition\$${name}"
-            transitionNode = null; beginTransaction = true; readOnly = false; requireSessionToken = false
+            transitionNode = null; beginTransaction = true; readOnly = false; requireSessionToken = true
             defaultResponse = new ResponseItem(new MNode("default-response", [type:"none"]), this, parentScreen)
         }
+
+        /** Writes data, so has the same request checks as a transition with actions */
+        @Override boolean hasActionsOrSingleService() { return true }
 
         ResponseItem run(ScreenRenderImpl sri) {
             ScreenForm.saveFormConfig(sri.ec)
@@ -1127,13 +1138,16 @@ class ScreenDefinition {
         FormSavedFindsTransitionItem(ScreenDefinition parentScreen) {
             super(parentScreen)
             name = "formSaveFind"; method = "any"; location = "${parentScreen.location}.transition\$${name}"
-            transitionNode = null; beginTransaction = true; readOnly = false; requireSessionToken = false
+            transitionNode = null; beginTransaction = true; readOnly = false; requireSessionToken = true
             defaultResponse = new ResponseItem(new MNode("default-response", [url:"."]), this, parentScreen)
             noneResponse = new ResponseItem(new MNode("default-response", [type:"none"]), this, parentScreen)
         }
 
+        /** Writes data, so has the same request checks as a transition with actions */
+        @Override boolean hasActionsOrSingleService() { return true }
+
         ResponseItem run(ScreenRenderImpl sri) {
-            String formListFindId = ScreenForm.processFormSavedFind(sri.ec)
+            String formListFindId = ScreenForm.processFormSavedFind(sri.ec, parentScreen)
 
             if (formListFindId == null || sri.response == null) return defaultResponse
 

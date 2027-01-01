@@ -16,6 +16,8 @@ and clarifies security details that have been more scattered and less formal.
 
 - Library updates in `framework/build.gradle` (that file is the full list). Notable:
   - Groovy 5.0.3 to 5.1.1
+    (the compiler needs more memory, so the main `build.gradle` sets the max heap of its worker process to 2g for the framework
+    and all components; this fixes `compileGroovy` failing with "Java heap space")
   - Apache Shiro 2.0.6 to 2.2.1 (still 2.x, not 3). Fixes session
     fixation (CVE-2026-43827) and missing Secure cookie flag (CVE-2026-43828).
     Moqui already rotates the HTTP session in `loginUser` (`makeNewSession`);
@@ -31,6 +33,113 @@ and clarifies security details that have been more scattered and less formal.
   - Log4j 2.25.2 to 2.26.1, Freemarker 2.3.35, SnakeYAML 2.7, Commons
     Codec/IO/Logging/Validator/Collections4, commons-fileupload2 M5, and
     JUnit 6.1.3
+
+### Upgrade notes: behavior and permissions in the last changes before this release
+
+Framework and Tools:
+
+- REST: a call to `/rest/s1` is committed before the response is sent, so a read right after a write
+  sees the new data. A list of calls is all or nothing: an error in one undoes the others. A service with
+  `transaction="ignore"` called this way has no transaction around it.
+- Without a login a REST path takes one call, not a JSON list of them, and JSON-RPC takes no batch.
+- For `/rest/` and `/rpc/` numbers in text are read the same for all locales: `1.234` is always
+  1.234. Extremely large numbers (an exponent over 1000) are refused.
+- `/actions` is not available for screens that need no login.
+- After a form error passwords, card numbers and security codes are not kept and are to be entered again.
+  In the log sensitive request parameters are `***`, long values are cut.
+- Attempts to log in to the same account run one at a time, on each server. SMTP login (SubEtha,
+  disabled by default) uses the same checks as other logins, and counts failed ones.
+- The `/groovysh` WebSocket is only for pages of the same host, also if another is in
+  `webapp.@allow-origins`. A `/notws` WebSocket without a login is closed.
+- `/status` is empty for a request through a proxy until `webapp_client_ip_header` is set. New property
+  `webapp_trusted_proxies` (`webapp.@trusted-proxies`): the addresses of your proxies. With it the client IP
+  header is only used from those, and the client is the last address in it that is not one of them.
+- `put#EntitySyncData` and `get#EntitySyncData` are for records only: a service in the data is an error, and
+  login fields of `UserAccount` are left out. Set `entity_sync_user_accounts` to true to sync user accounts.
+- Login as another user is refused for an account in a `user_privileged_groups` group by a user not in it.
+- Mails with a reset password or an authentication code are not saved as `EmailMessage`.
+- Wiki and `dbresource://` lookups see changes at once, with a few more queries. Saving a wiki page without its
+  type does not move it. `wasm` and `mjs` files have their MIME type.
+- `html_title`, `html_keywords` and `html_description` are text, encoded when rendered, and only come from
+  actions. An add-on with its own root screen should do the same.
+
+- Values in the form macros (find options, drop-downs, hidden and date fields, parameter names) are encoded as text when rendered. Option
+  labels with HTML markup or entities are shown as they are written. An application with its own form macros should do the same.
+- `WebUtilities.encodeHtmlJsSafe()` also escapes a backslash, so text with one reads back the same in a form. It is for text, not for
+  JavaScript code.
+- Labels from a transition (drop-down options, dynamic display, autocomplete, trees) are text in the browser, in all render
+  modes. HTML markup or entities in a `label` are shown as they are written.
+- `editable.@encode` is now `true` by default: the text, and the response of its transition, are shown as text. Set it to `false` only
+  for text that is HTML from a trusted source.
+- The default `securityLevel` of `m-mermaid` is `strict`. For click events or HTML in a diagram set it with the `config` attribute.
+- The names `ec`, `sri`, `context`, `Static` and `null` are not set in the context from request parameters.
+- The location of `render-mode.text` needs a scheme, like `component://` or `dbresource://`. A plain file path or `file:` is not rendered.
+- When a screen or template has an error the page has no details (`[Template Error]`), see the log for them.
+- In `saveFilename` characters that are not valid in a file name are replaced with an underscore.
+
+User groups:
+
+- A user adds others to groups the user is in. With the `ADMIN_PASSWORD` permission also to other groups, except those
+  in `user_privileged_groups`. New property `user_application_admin_groups` (default `MarbleErpAdmin,
+  POP_COMMERCE_ADMIN,HIVE_MIND_ADMIN`): a member adds users to groups of the same type, and their login fields are changed by a
+  member or a user with `ADMIN_PASSWORD`. Add administrator groups of your own applications.
+
+Mantle, SimpleScreens and applications:
+
+- New permissions `CONTACT_TRUST_UPDATE` (trust level of an address), `ASSET_COST_UPDATE` (update of asset cost and owner,
+  also in bulk) and `PROJECT_COST_VIEW` (costs and profit of projects). Without them the change is refused, and the costs are
+  not shown. They are in the `seed-initial` data, which is not loaded in an upgrade. For an existing database load these
+  records, without those for groups you don't have:
+
+  ```xml
+  <entity-facade-xml type="seed-initial">
+      <moqui.security.UserPermission userPermissionId="CONTACT_TRUST_UPDATE" description="Change Trust Level of Contact Information"/>
+      <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="CONTACT_TRUST_UPDATE" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="MarbleErpAdmin" userPermissionId="CONTACT_TRUST_UPDATE" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="POP_COMMERCE_ADMIN" userPermissionId="CONTACT_TRUST_UPDATE" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="PopcAdminPurchasing" userPermissionId="CONTACT_TRUST_UPDATE" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="PopcAdminPurchasingSup" userPermissionId="CONTACT_TRUST_UPDATE" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="PopcAdminSales" userPermissionId="CONTACT_TRUST_UPDATE" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="PopcAdminSalesSup" userPermissionId="CONTACT_TRUST_UPDATE" fromDate="0"/>
+      <moqui.security.UserPermission userPermissionId="ASSET_COST_UPDATE" description="Update Cost of Received Assets (posts accounting transactions again)"/>
+      <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ASSET_COST_UPDATE" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="MarbleErpAdmin" userPermissionId="ASSET_COST_UPDATE" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="POP_COMMERCE_ADMIN" userPermissionId="ASSET_COST_UPDATE" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="PopcAdminAccounting" userPermissionId="ASSET_COST_UPDATE" fromDate="0"/>
+      <moqui.security.UserPermission userPermissionId="PROJECT_COST_VIEW" description="View Costs and Profit of Projects"/>
+      <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="PROJECT_COST_VIEW" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="MarbleErpAdmin" userPermissionId="PROJECT_COST_VIEW" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="POP_COMMERCE_ADMIN" userPermissionId="PROJECT_COST_VIEW" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="HIVE_MIND_ADMIN" userPermissionId="PROJECT_COST_VIEW" fromDate="0"/>
+  </entity-facade-xml>
+  ```
+- Changing the account of another user needs `ADMIN_PASSWORD` or `PARTY_PRIVATE_ADMIN`, whatever the value of
+  `mantle_party_private_check`. Finding rates needs `TIME_ENTRY_RATE`, also to set rate fields of a time entry.
+- Status, return and invoice fields are ignored in a direct call of `update#OrderPart`, `create#ShipmentItem` and
+  `update#ShipmentItem`; use the services for a status change, invoice or return.
+- A payment that goes from Delivered to Declined is no longer applied to invoices and its posting is reversed, for cards too.
+  A payment is posted only when Delivered or Confirmed.
+- Bank files: nothing is sent for an ended or moved account, and a notice of change does not change the status of the payment.
+- Returns: no more is received than authorized, with a message for the rest. When part of an item is received by itself, with
+  `receive#ReturnItem`, there is a new item for the rest. A delivered return shipment still completes the return.
+- Cancel or reject of an order leaves parts as they are that are completed, cancelled or rejected.
+- A shipment is not cancelled with its receipts when they are on an invoice or the return has its response.
+- `issue#Asset` and `move#AssetReservation` need an asset of the same product. Accounting settings are only for internal
+  organizations. A cloned product has its own content files.
+- Depreciation of fixed assets is different for some assets from the next month posted on; posted months are not changed.
+  Years now run between the anniversaries of `Asset.expectedEndOfLife` and always have 12 months.
+  - An end of life on Dec 31 for an asset acquired on Jan 1 is now the end of a whole year: 2027-01-01 to 2031-12-31 is 5 years,
+    was 4, so monthly amounts are lower. An end of life on Jan 1 is no longer a year short for users in a time zone behind the server.
+  - With double declining balance and an end of life in January or in the last days of a month, the amount now goes down each year;
+    it stayed at that of the first year. For an asset in service this is corrected from its posted months
+    (`AssetDepreciation`) when the next month is posted.
+  - With sum of years digits nothing is posted after the end of life, it was a negative amount from a year after it on.
+  - The last month includes the cents left from rounding.
+  - What was posted too much is not reversed, those assets have lower amounts or are fully depreciated before their end of life.
+- New property `mantle_record_access_check`, for users with the user or active organization entity filters: records named in
+  a service called directly from a screen or REST that the filters hide from the user.
+  - `log` (default in 4.0.x): the service runs, and there is a line in the log with the user, service and records
+  - `refuse`: the service is refused. Before using it look in the log for `Record not in the organizations of the user`.
 
 ### XML Screen transition authorization
 
@@ -126,6 +235,109 @@ and clarifies security details that have been more scattered and less formal.
 - `send#SystemMessageRest` signs `SmatHmacSha256` and `SmatHmacSha256Timestamp`.
   `/rest/sm` returns JSON `{systemMessageIdList:[...]}` so send can store
   `remoteMessageId`. `SmatNone` is real no-auth ingest (`loginAnonymousIfNoUser`).
+- Accounts: `disable#UserAccount` stays in effect through failed logins and
+  password changes, until an admin enables the account. A password change does
+  not end the disabled window after failed logins early. Invalid second factor
+  codes count as failed logins.
+- `reset#Password` no longer changes `requirePasswordChange`, so
+  `password.@email-require-change` is not used any more (a reset password can
+  only be used to change the password).
+- Saved finds and selected columns: the `formSaveFind` and `formSelectColumns`
+  transitions need a user and the session token, like other transitions that
+  write data. Custom form-list macros should include `moquiSessionToken`. A user
+  can schedule or make default only a find they have. Deleting a find deletes
+  its schedules.
+- A saved find scheduled by a user is rendered with that user's authorization,
+  and is not sent if they may not view the screen or can't login (disabled
+  account, expired password). The log has a warning for each one.
+- URL parameter values in screen links may be empty or contain `=`.
+- Entity-auto calls (`create#`, `update#`, `store#`) from a transition: name
+  nested records in `in-map` to store them. There and in Entity REST they are those
+  of relationships declared on the entity; use a service for others. A service
+  looks up the record for an `EntityValue` parameter by its ID fields.
+- Forms and data documents kept in the database: conditions, calculated fields and
+  similar settings now need the `GROOVY_SHELL_WEB` permission to change. Plain text
+  and `${fieldName}` do not. Existing records and data loads are unchanged.
+- Wiki pages and attachments with a template type (like `ftl` or `gstring`), and a
+  space with its root page somewhere other than `WikiSpace/`, need the
+  `GROOVY_SHELL_WEB` permission to save. Existing pages are shown as before.
+  This includes cloning a space that has such pages.
+- The `mantle.content.root` and `mantle.content.large.root` preferences are set by
+  system property or for a user group, not by a user for themselves; one stored for a
+  single user is not read any more. After a change of the content root the next edit of
+  a product or category text makes a new file under the current root.
+- ServiceLoadRunner transitions need the `SERVICE_LOAD_RUNNER` permission, and the filter
+  map in Data Export needs `GROOVY_SHELL_WEB`.
+- Locations of product and category content are under a content root, `dbresource://`, or
+  the `screen` directory of a component. Template locations in store and party settings and
+  `SubscreensItem` locations are `component://` locations. Others, and theme resources and
+  store settings with expressions, need `GROOVY_SHELL_WEB` to change. Stored locations go on
+  working, and data loads are unchanged.
+- Changes to user accounts from a screen or REST are for the user's own profile, or need the
+  `ADMIN_PASSWORD` permission. Services that call the account services are not affected.
+- Login fields of an account in one of the `user_privileged_groups` are changed by the user of
+  the account or a member of that group. For administrator groups of applications see
+  `user_application_admin_groups` above. When
+  no member of a group is left to do it, change such an account with a data load.
+- POP Commerce, POP REST Store and My Account use the party and user of the session, and the
+  records of that party: addresses, phone numbers, payment methods, the cart in the session,
+  requests, messages, events, tasks, time entries and expense invoices. For more than that use
+  a service or the application screens. An expense invoice is changed while it is Incoming, and
+  a cart item with quantity zero is removed. These components, SimpleScreens and mantle-usl are
+  to be updated together with the framework. Installations with their own copies of these
+  screens and services should take over the changes; a copy of `pop.rest.xml` should use the
+  promo code services in `popstore.CartServices`.
+- New permission `PARTY_PRIVATE_ADMIN`, for changes to another party called directly from a
+  screen or REST: roles and relationships, user accounts, merging, party content and files,
+  contact information and payment methods. One's own party needs no permission. The property
+  `mantle_party_private_check` has what to do for a user without it:
+  - `log` (default in 4.0.x): the change is made as before, and there is a line in the log with
+    the user, the service (or transition or REST path) and the party
+  - `refuse`: the change is refused. Any other value is the same, with a warning in the log.
+    This will be the default in a later release.
+
+  Before using `refuse` look in the log for `PARTY_PRIVATE_ADMIN needed` over a time of normal
+  use, and grant the permission to the user groups that need it. It is in the `seed-initial`
+  data for ADMIN, MarbleErpAdmin, POP_COMMERCE_ADMIN, PopcAdminPurchasing,
+  PopcAdminPurchasingSup, PopcAdminSales and PopcAdminSalesSup. That
+  data is not loaded in an upgrade, so for an existing database load these records, without
+  those for groups you don't have:
+
+  ```xml
+  <entity-facade-xml type="seed-initial">
+      <moqui.security.UserPermission userPermissionId="PARTY_PRIVATE_ADMIN" description="Change Records of Other Parties"/>
+      <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="PARTY_PRIVATE_ADMIN" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="MarbleErpAdmin" userPermissionId="PARTY_PRIVATE_ADMIN" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="POP_COMMERCE_ADMIN" userPermissionId="PARTY_PRIVATE_ADMIN" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="PopcAdminPurchasing" userPermissionId="PARTY_PRIVATE_ADMIN" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="PopcAdminPurchasingSup" userPermissionId="PARTY_PRIVATE_ADMIN" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="PopcAdminSales" userPermissionId="PARTY_PRIVATE_ADMIN" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="PopcAdminSalesSup" userPermissionId="PARTY_PRIVATE_ADMIN" fromDate="0"/>
+  </entity-facade-xml>
+  ```
+- In XML Actions `service-call.@out-map` with the name of a parameter of the web request has
+  only the result of the service, it is not added to the value of the parameter. The same goes
+  for `entity-find-one.@value-field` with a path like `name.field`.
+- `include-screen` and `render-mode.text` locations are resources of this server,
+  without `..` in the path. Uploaded file names with `..` in a path are refused.
+- `emailScreenAsync` and `emailScreenUserAsync` are normal POST transitions and
+  send the parameters in their forms. In `send#EmailTemplate` names of service
+  parameters in `bodyParameters` are ignored, and attachment file names are text.
+- Sessions: a permanently disabled or terminated account ends its sessions and WebSocket
+  connections, a removed login key ends the sessions using it. An account disabled for a time after failed
+  logins keeps its sessions. An authentication code or required password change is to be
+  done within 30 minutes after the password, and a reset password always asks for a new one.
+- A password change checks `ipAllowed` like a login does. Authentication codes are sent up to
+  10 times per hour for each factor, and before login the address they go to is partly hidden.
+- Screen parameters kept for the next request are not used as login credentials, and are not
+  kept from a request started by another site.
+- The `/elastic` and `/kibana` proxies use `MoquiProxyServlet`, which does not send Moqui
+  cookies, tokens and login credentials to the proxied server. A webapp configuration with its
+  own proxy servlet can use the same class.
+- Login as another user is in the entity audit log. For `print#ResourceDocument` from REST use
+  a `component://` or `dbresource://` location.
+- The `screen.url` and `screen.find.path` caches have a size limit (`max-elements`),
+  and `screen.url` keeps only paths that exist and have no extra path elements.
 - Data Import remote `location=` (http/https/ftp) is refused when
   `instance_purpose` is production.
 - Artifact tarpit hit windows use milliseconds (`maxHitsDuration` seconds).

@@ -212,7 +212,8 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.UomConversion uomConversionId="VEL_fur_min_m_s" uomId="VEL_fur_min" toUomId="VEL_m_s" conversionFactor="3.3528"/>
     <moqui.basic.UomConversion uomConversionId="VEL_fur_s_m_s" uomId="VEL_fur_s" toUomId="VEL_m_s" conversionFactor="201.168"/>
     <moqui.basic.UomConversion uomConversionId="VEL_kn_m_s" uomId="VEL_kn" toUomId="VEL_m_s" conversionFactor="0.514444444444"/>
-    <moqui.basic.UomConversion uomConversionId="VEL_M_m_s" uomId="VEL_M" toUomId="VEL_m_s" conversionFactor="0.514444444444"/>
+    <!-- Mach 1 at sea level in the standard atmosphere (15 C); the speed of sound changes with the temperature of the air -->
+    <moqui.basic.UomConversion uomConversionId="VEL_M_m_s" uomId="VEL_M" toUomId="VEL_m_s" conversionFactor="340.29"/>
     <moqui.basic.UomConversion uomConversionId="VEL_MPH_m_s" uomId="VEL_MPH" toUomId="VEL_m_s" conversionFactor="0.44704"/>
     <moqui.basic.UomConversion uomConversionId="VEL_mi_min_m_s" uomId="VEL_mi_min" toUomId="VEL_m_s" conversionFactor="26.8224"/>
     <moqui.basic.UomConversion uomConversionId="VEL_mi_s_m_s" uomId="VEL_mi_s" toUomId="VEL_m_s" conversionFactor="1609.344"/>
@@ -273,7 +274,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.UomConversion uomConversionId="VLIQ_L_qt" uomId="VLIQ_L" toUomId="VLIQ_qt" conversionFactor="1.056"/>
     <moqui.basic.UomConversion uomConversionId="VLIQ_ml_L" uomId="VLIQ_ml" toUomId="VLIQ_L" conversionFactor="0.001"/>
     <moqui.basic.UomConversion uomConversionId="VLIQ_L_ml" uomId="VLIQ_L" toUomId="VLIQ_ml" conversionFactor="1000"/>
-    <moqui.basic.UomConversion uomConversionId="VLIQ_ozUK_L" uomId="VLIQ_ozUK" toUomId="VLIQ_L" conversionFactor="0.029"/>
+    <moqui.basic.UomConversion uomConversionId="VLIQ_ozUK_L" uomId="VLIQ_ozUK" toUomId="VLIQ_L" conversionFactor="0.0284130625"/>
     <moqui.basic.UomConversion uomConversionId="VLIQ_ozUK_ozUS" uomId="VLIQ_ozUK" toUomId="VLIQ_ozUS" conversionFactor="0.96"/>
     <moqui.basic.UomConversion uomConversionId="VLIQ_ozUS_Tbs" uomId="VLIQ_ozUS" toUomId="VLIQ_Tbs" conversionFactor="2"/>
     <moqui.basic.UomConversion uomConversionId="VLIQ_Tbs_tsp" uomId="VLIQ_Tbs" toUomId="VLIQ_tsp" conversionFactor="3"/>
@@ -292,7 +293,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Uom abbreviation="yd3" description="Cubic yard" uomId="VDRY_yd3" uomTypeEnumId="UT_VOLUME_DRY_MEAS"/>
 
     <moqui.basic.UomConversion uomConversionId="VLIQ_L_m3" uomId="VLIQ_L" toUomId="VDRY_m3" conversionFactor="0.001"/>
-    <moqui.basic.UomConversion uomConversionId="VLIQ_galUK_m3" uomId="VLIQ_galUK" toUomId="VDRY_m3" conversionFactor="0.4546"/>
+    <moqui.basic.UomConversion uomConversionId="VLIQ_galUK_m3" uomId="VLIQ_galUK" toUomId="VDRY_m3" conversionFactor="0.00454609"/>
     <moqui.basic.UomConversion uomConversionId="VDRY_cm3_mm3" uomId="VDRY_cm3" toUomId="VDRY_mm3" conversionFactor="1000"/>
     <moqui.basic.UomConversion uomConversionId="VDRY_cm3_in3" uomId="VDRY_cm3" toUomId="VDRY_in3" conversionFactor="0.061"/>
     <moqui.basic.UomConversion uomConversionId="VDRY_ft3_in3" uomId="VDRY_ft3" toUomId="VDRY_in3" conversionFactor="1728"/>
@@ -350,7 +351,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.UomConversion uomConversionId="WT_mg_mcg" uomId="WT_mg" toUomId="WT_mcg" conversionFactor="1000"/>
     <moqui.basic.UomConversion uomConversionId="WT_g_oz" uomId="WT_g" toUomId="WT_oz" conversionFactor="0.035273962"/>
     <moqui.basic.UomConversion uomConversionId="WT_oz_lb" uomId="WT_oz" toUomId="WT_lb" conversionFactor="0.0625"/>
-    <moqui.basic.UomConversion uomConversionId="WT_oz_tr_lb" uomId="WT_oz_tr" toUomId="WT_lb" conversionFactor="0.083333333"/>
+    <moqui.basic.UomConversion uomConversionId="WT_oz_tr_lb" uomId="WT_oz_tr" toUomId="WT_lb" conversionFactor="0.068571428571"/>
     <moqui.basic.UomConversion uomConversionId="WT_oz_g" uomId="WT_oz" toUomId="WT_g" conversionFactor="28.34952"/>
     <moqui.basic.UomConversion uomConversionId="WT_oz_tr_g" uomId="WT_oz_tr" toUomId="WT_g" conversionFactor="31.1034768"/>
     <moqui.basic.UomConversion uomConversionId="WT_dwt_g" uomId="WT_dwt" toUomId="WT_g" conversionFactor="1.555"/>

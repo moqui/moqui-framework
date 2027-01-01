@@ -37,8 +37,12 @@ ExecutionContextImpl ec = context.ec
 try {
     // logger.info("sendEmailTemplate with emailTemplateId [${emailTemplateId}], bodyParameters [${bodyParameters}]")
 
-    // add the bodyParameters to the context so they are available throughout this script
-    if (bodyParameters) context.putAll(bodyParameters)
+    // add the bodyParameters to the context so they are available throughout this script, except names of service parameters
+    if (bodyParameters) {
+        List<String> serviceParameterNames = ["emailTemplateId", "toAddresses", "ccAddresses", "bccAddresses", "bodyParameters",
+                "createEmailMessage", "emailTypeEnumId", "fromUserId", "toUserId", "attachments", "messageId", "emailMessageId"]
+        context.putAll(bodyParameters.findAll({ !serviceParameterNames.contains(it.key as String) }))
+    }
 
     EntityValue emailTemplate = ec.entity.find("moqui.basic.email.EmailTemplate").condition("emailTemplateId", emailTemplateId).one()
     if (emailTemplate == null) ec.message.addError(ec.resource.expand('No EmailTemplate record found for ID [${emailTemplateId}]',''))
@@ -190,7 +194,7 @@ try {
 
     // parameter attachments
     if (attachments instanceof List) for (Map attachmentInfo in attachments) {
-        String filename = ec.resourceFacade.expand((String) attachmentInfo.fileName, null)
+        String filename = (String) attachmentInfo.fileName
         if (attachmentInfo.contentText) {
             String mimeType = (String) attachmentInfo.contentType ?: ec.resourceFacade.getContentType(filename) ?: "text/plain"
             DataSource dataSource = new ByteArrayDataSource(attachmentInfo.contentText.toString(), mimeType)
@@ -200,7 +204,7 @@ try {
             DataSource dataSource = new ByteArrayDataSource((byte[]) attachmentInfo.contentBytes, mimeType)
             email.attach(dataSource, (String) attachmentInfo.fileName, "")
         } else if (attachmentInfo.screenRenderMode && (attachmentInfo.attachmentLocation || attachmentInfo.screenPath)) {
-            renderScreenAttachment(emailTemplate, email, ec, logger, filename,
+            renderScreenAttachment(emailTemplate, email, ec, logger, filename, false,
                     (String) attachmentInfo.screenRenderMode, (String) attachmentInfo.attachmentLocation,
                     (String) attachmentInfo.screenPath, (String) attachmentInfo.contentType)
         } else if (attachmentInfo.attachmentLocation) {
@@ -269,18 +273,18 @@ try {
 }
 
 static void renderScreenAttachment(EntityValue emailTemplate, EntityValue emailTemplateAttachment, HtmlEmail email, ExecutionContextImpl ec, Logger logger) {
-    renderScreenAttachment(emailTemplate, email, ec, logger, (String) emailTemplateAttachment.fileName,
+    renderScreenAttachment(emailTemplate, email, ec, logger, (String) emailTemplateAttachment.fileName, true,
             (String) emailTemplateAttachment.screenRenderMode, (String) emailTemplateAttachment.attachmentLocation,
             (String) emailTemplateAttachment.screenPath, null)
 }
 static void renderScreenAttachment(EntityValue emailTemplate, HtmlEmail email, ExecutionContextImpl ec, Logger logger,
-        String filename, String renderMode, String attachmentLocation, String screenPath, String contentType) {
+        String filename, boolean expandFilename, String renderMode, String attachmentLocation, String screenPath, String contentType) {
 
     if (!filename) {
         String extension = renderMode == "xsl-fo" ? "pdf" : renderMode
         filename = attachmentLocation.substring(attachmentLocation.lastIndexOf("/")+1, attachmentLocation.length()-4) + "." + extension
     }
-    String filenameExp = ec.resource.expand(filename, null)
+    String filenameExp = expandFilename ? ec.resource.expand(filename, null) : filename
 
     String webappName = (String) emailTemplate.webappName ?: "webroot"
     String webHostName = (String) emailTemplate.webHostName

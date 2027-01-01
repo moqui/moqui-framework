@@ -34,6 +34,11 @@ allprojects {
     tasks.withType(JavaForkOptions) {
         jvmArgs '-Djava.awt.headless=true'
     }
+    // Gradle runs the Groovy compiler in a worker process with a 512m max heap whatever the memory of the machine (org.gradle.jvmargs
+    // is only for the Gradle daemon). Groovy 5.0.4 and later need more than that for the framework: about 700m live, over 900m at peak.
+    tasks.withType(GroovyCompile).configureEach {
+        groovyOptions.forkOptions.memoryMaximumSize = '2g'
+    }
     repositories {
         mavenCentral()
     }
@@ -282,6 +287,7 @@ task getPostgresJdbc {
         // Get the latest version from Maven repository
         def metadataUrl = 'https://repo1.maven.org/maven2/org/postgresql/postgresql/maven-metadata.xml'
         def metadataFile = file("${buildDir}/postgresql-maven-metadata.xml")
+        metadataFile.parentFile.mkdirs()
         ant.get(src: metadataUrl, dest: metadataFile)
         def metadata = new XmlSlurper().parse(metadataFile)
         def latestVersion = metadata.versioning.latest.text()
@@ -309,6 +315,7 @@ task getMySqlJdbc {
         // Get the latest version from Maven repository
         def metadataUrl = 'https://repo1.maven.org/maven2/com/mysql/mysql-connector-j/maven-metadata.xml'
         def metadataFile = file("${buildDir}/mysql-connector-j-maven-metadata.xml")
+        metadataFile.parentFile.mkdirs()
         ant.get(src: metadataUrl, dest: metadataFile)
         def metadata = new XmlSlurper().parse(metadataFile)
         def latestVersion = metadata.versioning.latest.text()

@@ -171,6 +171,10 @@ class WebFacadeImpl implements WebFacade {
                 if (item.isFormField()) {
                     addValueToMultipartParameterMap(item.getFieldName(), item.getString(StandardCharsets.UTF_8))
                 } else {
+                    if (WebUtilities.hasParentSegment(item.getName())) {
+                        logger.warn("Found upload file with a relative path ${item.getName()}")
+                        throw new WebMediaTypeException("File name ${item.getName()} not allowed")
+                    }
                     if (!uploadExecutableAllow) {
                         if (WebUtilities.isExecutable(item)) {
                             logger.warn("Found executable upload file ${item.getName()}")
@@ -420,8 +424,8 @@ class WebFacadeImpl implements WebFacade {
         return requestParameters
     }
     @Override Map<String, Object> getSecureRequestParameters() {
+        // NOTE: only parameters in the body of this request, not savedParameters which may be from a URL
         ContextStack cs = new ContextStack(false)
-        if (savedParameters) cs.push(savedParameters)
         if (multiPartParameters) cs.push(multiPartParameters)
         if (jsonParameters) cs.push(jsonParameters)
 
@@ -971,10 +975,11 @@ class WebFacadeImpl implements WebFacade {
             long startTime = System.currentTimeMillis()
             // if _requestBodyJsonList do multiple calls
             if (parmStack._requestBodyJsonList) {
+                Object bodyList = parmStack._requestBodyJsonList
                 // TODO: Consider putting all of this in a transaction for non-find operations (currently each is run in
                 // TODO:     a separate transaction); or handle errors per-row instead of blowing up the whole request
                 List responseList = []
-                for (Object bodyListObj in parmStack._requestBodyJsonList) {
+                for (Object bodyListObj in bodyList) {
                     if (!(bodyListObj instanceof Map)) {
                         String errMsg = "If request body JSON is a list/array it must contain only object/map values, found non-map entry of type ${bodyListObj.getClass().getName()} with value: ${bodyListObj}"
                         logger.warn(errMsg)
@@ -1063,26 +1068,36 @@ class WebFacadeImpl implements WebFacade {
             long startTime = System.currentTimeMillis()
             // if _requestBodyJsonList do multiple calls
             if (parmStack._requestBodyJsonList) {
-                // TODO: Consider putting all of this in a transaction for non-find operations (currently each is run in
-                // TODO:     a separate transaction); or handle errors per-row instead of blowing up the whole request
+                Object bodyList = parmStack._requestBodyJsonList
+                // TODO: handle errors per-row instead of blowing up the whole request
                 List responseList = []
-                for (Object bodyListObj in parmStack._requestBodyJsonList) {
-                    if (!(bodyListObj instanceof Map)) {
-                        String errMsg = "If request body JSON is a list/array it must contain only object/map values, found non-map entry of type ${bodyListObj.getClass().getName()} with value: ${bodyListObj}"
-                        logger.warn(errMsg)
-                        sendJsonError(HttpServletResponse.SC_BAD_REQUEST, errMsg, null)
-                        return
+                // all rows in one transaction, committed before the response is sent (the s1 transition
+                // in rest.xml does not begin one, so a single call's service commits its own)
+                String errMsg = (String) eci.transactionFacade.runUseOrBegin(null, "Error in Service REST API list body", {
+                    for (Object bodyListObj in bodyList) {
+                        if (!(bodyListObj instanceof Map)) {
+                            String nonMapMsg = "If request body JSON is a list/array it must contain only object/map values, found non-map entry of type ${bodyListObj?.getClass()?.getName()} with value: ${bodyListObj}".toString()
+                            eci.transactionFacade.setRollbackOnly(nonMapMsg, null)
+                            return nonMapMsg
+                        }
+                        // logger.warn("========== REST ${request.getMethod()} ${request.getPathInfo()} ${extraPathNameList}; body list object: ${bodyListObj}")
+                        parmStack.push()
+                        parmStack.putAll((Map) bodyListObj)
+                        eci.contextStack.push(parmStack)
+
+                        RestApi.RestResult restResult = eci.serviceFacade.restApi.run(extraPathNameList, eci)
+                        responseList.add(restResult.responseObj ?: [:])
+
+                        eci.contextStack.pop()
+                        parmStack.pop()
                     }
-                    // logger.warn("========== REST ${request.getMethod()} ${request.getPathInfo()} ${extraPathNameList}; body list object: ${bodyListObj}")
-                    parmStack.push()
-                    parmStack.putAll((Map) bodyListObj)
-                    eci.contextStack.push(parmStack)
-
-                    RestApi.RestResult restResult = eci.serviceFacade.restApi.run(extraPathNameList, eci)
-                    responseList.add(restResult.responseObj ?: [:])
-
-                    eci.contextStack.pop()
-                    parmStack.pop()
+                    if (eci.message.hasError()) eci.transactionFacade.setRollbackOnly(eci.message.errorsString, null)
+                    return null
+                })
+                if (errMsg != null) {
+                    logger.warn(errMsg)
+                    sendJsonError(HttpServletResponse.SC_BAD_REQUEST, errMsg, null)
+                    return
                 }
                 response.addIntHeader('X-Run-Time-ms', (System.currentTimeMillis() - startTime) as int)
 
@@ -1351,6 +1366,12 @@ class WebFacadeImpl implements WebFacade {
             session.setAttribute("moqui.message.validationErrors", validationErrors)
     }
 
+    /** Names of password and card fields: a session can be stored on disk so these are not kept there. The expiration date
+     * is kept, other things than a card have one. */
+    static final java.util.regex.Pattern CARD_NAME = java.util.regex.Pattern.compile(
+            "(?is)(.*[^a-z])?cc_?num.*|.*(card_?num|cvc|cvv|cvn|security_?code|passwd|password(?!_?(change|hint|setdate|set_date))).*")
+    protected static void removeCard(Map parms) { parms.keySet().removeAll { it != null && CARD_NAME.matcher(it.toString()).matches() } }
+
     /** Save passed parameters Map to a Map in the moqui.saved.parameters session attribute */
     void saveParametersToSession(Map parameters) {
         if (parameters == null || parameters.size() == 0) return
@@ -1359,6 +1380,7 @@ class WebFacadeImpl implements WebFacade {
         Map currentSavedParameters = (Map) request.session.getAttribute("moqui.saved.parameters")
         if (currentSavedParameters) parms.putAll(currentSavedParameters)
         parms.putAll(parameters)
+        removeCard(parms)
         if (!"production".equals(System.getProperty("instance_purpose")))
             WebUtilities.testSerialization("moqui.saved.parameters", parms)
         session.setAttribute("moqui.saved.parameters", parms)
@@ -1369,7 +1391,10 @@ class WebFacadeImpl implements WebFacade {
         // merge existing moqui.saved.parameters if there are any, valid for current request only as WebFacadeImpl() constructors removes this session attribute if has value
         Map currentSavedParameters = (Map) request.session.getAttribute("moqui.saved.parameters")
         if (currentSavedParameters) parms.putAll(currentSavedParameters)
-        if (requestParameters) parms.putAll(requestParameters)
+        // for a request started by another site only keep what was already saved
+        Map requestParms = WebUtilities.isOtherSiteRequest(request) ? savedParameters : requestParameters
+        if (requestParms) parms.putAll(requestParms)
+        removeCard(parms)
         // don't include attributes, end up with internal stuff in URL parameters: if (requestAttributes) parms.putAll(requestAttributes)
         if (!"production".equals(System.getProperty("instance_purpose")))
             WebUtilities.testSerialization("moqui.saved.parameters", parms)
@@ -1380,6 +1405,7 @@ class WebFacadeImpl implements WebFacade {
     void saveErrorParametersToSession() {
         Map parms = new HashMap()
         if (requestParameters) parms.putAll(requestParameters)
+        removeCard(parms)
         // don't include attributes, end up with internal stuff in URL parameters: if (requestAttributes) parms.putAll(requestAttributes)
         if (!"production".equals(System.getProperty("instance_purpose")))
             WebUtilities.testSerialization("moqui.error.parameters", parms)

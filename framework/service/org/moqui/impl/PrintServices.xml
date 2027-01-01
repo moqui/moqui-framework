@@ -79,9 +79,13 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- org.moqui.impl.PrintServices.print#ResourceDocument -->
         <implements service="org.moqui.impl.PrintServices.print#DocumentInterface"/>
         <in-parameters>
-            <parameter name="resourceLocation" required="true"/>
+            <parameter name="resourceLocation" required="true"><description>A component:// or dbresource:// location;
+                any location for calls from other services</description></parameter>
         </in-parameters>
         <actions>
+            <if condition="(!(resourceLocation ==~ /(component|dbresource):\/\/.+/) || resourceLocation.contains('..')) &amp;&amp; ec.web != null &amp;&amp;
+                    ec.artifactExecution.stack.count({ it.typeEnum.name() == 'AT_SERVICE' }) == 1 &amp;&amp; !ec.user.hasPermission('GROOVY_SHELL_WEB')">
+                <return error="true" message="Use a component or dbresource location"/></if>
             <set field="resourceReference" from="ec.resource.getLocationReference(resourceLocation)"/>
             <if condition="resourceReference == null || !resourceReference.getExists()">
                 <return error="true" message="Could not find resource at [${resourceLocation}]"/></if>
@@ -96,19 +100,27 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="screenLocation" required="true"/>
             <parameter name="screenParameters" type="Map"/>
-            <parameter name="screenParametersStr"><description>Groovy expression that evaluates to a Map</description></parameter>
+            <parameter name="screenParametersStr"><description>Screen parameters as text, for calls from other
+                services; otherwise use screenParameters</description></parameter>
             <parameter name="contentType" default-value="application/pdf"/>
             <parameter name="webappName" default-value="webroot"/>
             <parameter name="storeDocument" type="Boolean" default="true"/>
         </in-parameters>
         <actions>
             <script>
+                import org.moqui.context.ArtifactExecutionInfo
                 import org.moqui.context.ExecutionContext
                 import org.moqui.impl.screen.ScreenDefinition
                 import javax.sql.rowset.serial.SerialBlob
                 import javax.xml.transform.stream.StreamSource
 
                 ExecutionContext ec = context.ec
+                if ((screenParametersStr || !(screenLocation ==~ /(component|classpath):\/\/[\w\/.\-]+/) || screenLocation.contains('..')) &amp;&amp;
+                        ec.web != null &amp;&amp; ec.artifactExecution.stack.count({ it.typeEnum == ArtifactExecutionInfo.AT_SERVICE }) == 1 &amp;&amp;
+                        !ec.user.hasPermission('GROOVY_SHELL_WEB')) {
+                    ec.message.addError("Use a component screen location and screenParameters")
+                    return
+                }
                 ScreenDefinition screedDef = ec.getScreen().getScreenDefinition(screenLocation)
                 if (screedDef == null) {
                     ec.message.addError(ec.resource.expand('Screen not found at [${screenLocation}]',''))

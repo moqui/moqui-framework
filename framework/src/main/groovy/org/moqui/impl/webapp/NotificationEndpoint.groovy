@@ -37,6 +37,10 @@ class NotificationEndpoint extends MoquiAbstractEndpoint {
     @Override
     void onOpen(Session session, EndpointConfig config) {
         super.onOpen(session, config)
+        if (userId == null) {
+            session.close(new CloseReason(CloseReason.CloseCodes.VIOLATED_POLICY, "Login required"))
+            return
+        }
         getEcf().getNotificationWebSocketListener().registerEndpoint(this)
     }
 

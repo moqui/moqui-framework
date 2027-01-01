@@ -260,7 +260,7 @@ class ScreenRenderImpl implements ScreenRender {
             responseMap.put("screenUrl", pathWithParams)
             // send it
             ec.web.sendJsonResponse(responseMap)
-            if (logger.isInfoEnabled()) logger.info("Transition ${screenUrlInfo.getFullPathNameList().join("/")}${renderStartTime != null ? ' in ' + (System.currentTimeMillis() - renderStartTime) + 'ms' : ''}, JSON redirect to: ${pathWithParams}")
+            if (logger.isInfoEnabled()) logger.info("Transition ${screenUrlInfo.getFullPathNameList().join("/")}${renderStartTime != null ? ' in ' + (System.currentTimeMillis() - renderStartTime) + 'ms' : ''}, JSON redirect to: ${pathWithParams.takeWhile { it != '?' }.replaceAll('\\p{Cntrl}', '_')}")
             return true
         } else {
             return false
@@ -593,7 +593,7 @@ class ScreenRenderImpl implements ScreenRender {
                         fullUrl += ps.toString()
                     }
                     // NOTE: even if transition extension is json still send redirect when we just have a plain url
-                    if (logger.isInfoEnabled()) logger.info("Transition ${screenUrlInfo.getFullPathNameList().join("/")} in ${System.currentTimeMillis() - renderStartTime}ms, redirecting to plain URL: ${fullUrl}")
+                    if (logger.isInfoEnabled()) logger.info("Transition ${screenUrlInfo.getFullPathNameList().join("/")} in ${System.currentTimeMillis() - renderStartTime}ms, redirecting to plain URL: ${fullUrl.takeWhile { it != '?' }.replaceAll('\\p{Cntrl}', '_')}")
                     if (!sendJsonRedirect(fullUrl)) {
                         sendHttpRedirect(fullUrl)
                     }
@@ -631,7 +631,7 @@ class ScreenRenderImpl implements ScreenRender {
 
                     if (!sendJsonRedirect(fullUrl, renderStartTime)) {
                         String fullUrlString = fullUrl.getUrlWithParams(screenUrlInfo.targetTransitionExtension)
-                        if (logger.isInfoEnabled()) logger.info("Transition ${screenUrlInfo.getFullPathNameList().join("/")} in ${System.currentTimeMillis() - renderStartTime}ms, redirecting to screen path URL: ${fullUrlString}")
+                        if (logger.isInfoEnabled()) logger.info("Transition ${screenUrlInfo.getFullPathNameList().join("/")} in ${System.currentTimeMillis() - renderStartTime}ms, redirecting to screen path URL: ${fullUrlString.takeWhile { it != '?' }.replaceAll('\\p{Cntrl}', '_')}")
                         sendHttpRedirect(fullUrlString)
                     }
                 }
@@ -666,6 +666,10 @@ class ScreenRenderImpl implements ScreenRender {
             if (isBinary) {
                 if (response != null) {
                     this.outputContentType = fileContentType
+                    // the character encoding was set before the sub-content type was known, and gets appended to
+                    // the Content-Type as a charset parameter; binary content has no charset, and the parameter
+                    // breaks strict client checks (WebAssembly requires exactly 'application/wasm')
+                    try { response.setCharacterEncoding((String) null) } catch (Throwable t) { logger.warn("Could not clear character encoding for binary content ${fileResourceRef.location}: ${t.toString()}") }
                     response.setContentType(this.outputContentType)
                     // static binary, tell the browser to cache it
                     if (webappInfo != null) {
@@ -749,7 +753,8 @@ class ScreenRenderImpl implements ScreenRender {
             doActualRender()
             if (response != null && logger.isInfoEnabled()) {
                 Map<String, Object> reqParms = web?.getRequestParameters()
-                logger.info("${screenUrlInfo.getFullPathNameList().join("/")} ${reqParms != null && reqParms.size() > 0 ? reqParms : '[]'} in ${(System.currentTimeMillis()-renderStartTime)}ms (${response.getContentType()}) session ${request.session.id}")
+                String parmText = ContextJavaUtil.ArtifactHitInfo.parametersForLog(reqParms)
+                logger.info("${screenUrlInfo.getFullPathNameList().join("/").replaceAll("\\p{Cntrl}", "_")} ${parmText} in ${(System.currentTimeMillis()-renderStartTime)}ms (${response.getContentType()}) session ${request.session.id}")
             }
         }
     }
@@ -883,7 +888,8 @@ class ScreenRenderImpl implements ScreenRender {
                     }
                 }
 
-                String filename = ec.context.saveFilename as String
+                // may be a request parameter, replace characters that are not valid in a file name or would end the quoted header value
+                String filename = (ec.context.saveFilename as String)?.replaceAll('[\\\\/:*?"<>|;\\p{Cntrl}]', '_')
                 if (filename) {
                     String utfFilename = StringUtilities.encodeAsciiFilename(filename)
                     response.setHeader("Content-Disposition", "attachment; filename=\"${filename}\"; filename*=utf-8''${utfFilename}")
@@ -1194,7 +1200,7 @@ class ScreenRenderImpl implements ScreenRender {
         } catch (Throwable t) {
             logger.error("Error rendering screen [${screenDef.location}]", t)
             // HTML encode by default, not ideal for non-html/xml/etc output but important for XSS protection
-            return WebUtilities.encodeHtml("Error rendering screen [${screenDef.location}]: ${t.toString()}".toString())
+            return WebUtilities.encodeHtml("Error rendering screen [${screenDef.location}]".toString())
         } finally {
             screenPathIndex--
         }
@@ -1299,7 +1305,7 @@ class ScreenRenderImpl implements ScreenRender {
             if (!shareScope) cs.push()
             writer.flush()
 
-            ScreenDefinition screenDef = sfi.getScreenDefinition(location)
+            ScreenDefinition screenDef = isLocalLocation(location) ? sfi.getScreenDefinition(location) : null
             if (!screenDef) throw new BaseArtifactException("Could not find screen at location [${location}]")
             overrideActiveScreenDef = screenDef
             screenDef.render(this, false)
@@ -1312,7 +1318,7 @@ class ScreenRenderImpl implements ScreenRender {
         } catch (Throwable t) {
             logger.error("Error rendering screen [${location}]", t)
             // HTML encode by default, not ideal for non-html/xml/etc output but important for XSS protection
-            return WebUtilities.encodeHtml("Error rendering screen [${location}]: ${t.toString()}".toString())
+            return WebUtilities.encodeHtml("Error rendering screen [${location}]".toString())
         } finally {
             overrideActiveScreenDef = oldOverrideActiveScreenDef
             if (!shareScope) cs.pop()
@@ -1322,6 +1328,14 @@ class ScreenRenderImpl implements ScreenRender {
         return ""
     }
 
+    /** Is the location a resource of this server, with no parent path segments? */
+    static boolean isLocalLocation(String location) {
+        if (location == null) return true
+        String path = location.startsWith("runtime://") ? location.substring(10) : location
+        return !path.matches("(?is)\\s*(\\w+:)*(https?|ftp):.*") && !path.matches("(?is)\\s*((ws)?jar:)*(file:)?//[^/].*") &&
+                !WebUtilities.hasParentSegment(path)
+    }
+
     /** If isTemplateStr != "false" then render a template using renderer based on location extension,
      * or if no rendered found use isTemplateStr as an extension (like "ftl"), and if no template renderer found just write the text */
     String renderText(String location, String isTemplateStr) {
@@ -1329,6 +1343,11 @@ class ScreenRenderImpl implements ScreenRender {
 
         if (location == null || location.length() == 0 || "null".equals(location)) {
             logger.warn("Not rendering text in screen [${getActiveScreenDef().location}], location was empty")
+            return ""
+        }
+        // text comes from a location with a scheme (component://, dbresource://, etc), never from a plain file path or file: URL
+        if (!isLocalLocation(location) || !location.matches("(?i)(?!file:)[a-z][a-z0-9+.-]+://.*")) {
+            logger.error("Not rendering text in screen [${getActiveScreenDef().location}], location [${location}] is not a resource of this server")
             return ""
         }
         if (isTemplate) {
@@ -1373,9 +1392,7 @@ class ScreenRenderImpl implements ScreenRender {
         return outText
     }
 
-    ScreenUrlInfo buildUrlInfo(String subscreenPathOrig) {
-        String subscreenPath = subscreenPathOrig?.contains("\${") ? ec.resource.expand(subscreenPathOrig, "") : subscreenPathOrig
-
+    ScreenUrlInfo buildUrlInfo(String subscreenPath) {
         List<String> pathList = getActiveScreenPath()
         StringBuilder keyBuilder = new StringBuilder()
         for (String pathElem in pathList) keyBuilder.append(pathElem).append("/")
@@ -1397,15 +1414,18 @@ class ScreenRenderImpl implements ScreenRender {
     UrlInstance buildUrl(String subscreenPath) {
         return buildUrlInfo(subscreenPath).getInstance(this, null)
     }
-    UrlInstance buildUrl(ScreenDefinition fromSd, ArrayList<String> fromPathList, String subscreenPathOrig) {
-        String subscreenPath = subscreenPathOrig?.contains("\${") ? ec.resource.expand(subscreenPathOrig, "") : subscreenPathOrig
+    UrlInstance buildUrl(ScreenDefinition fromSd, ArrayList<String> fromPathList, String subscreenPath) {
         ScreenUrlInfo ui = ScreenUrlInfo.getScreenUrlInfo(this, fromSd, fromPathList, subscreenPath, 0)
         return ui.getInstance(this, null)
     }
-    UrlInstance buildUrlFromTarget(String subscreenPathOrig) {
-        String subscreenPath = subscreenPathOrig?.contains("\${") ? ec.resource.expand(subscreenPathOrig, "") : subscreenPathOrig
+    UrlInstance buildUrlFromTarget(String subscreenPath) {
         ScreenUrlInfo ui = ScreenUrlInfo.getScreenUrlInfo(this, screenUrlInfo.targetScreen, screenUrlInfo.preTransitionPathNameList, subscreenPath, 0)
         return ui.getInstance(this, null)
+    }
+
+    /** Expand the url or transition attribute of a screen element */
+    private String expandUrlAttribute(String urlAttribute) {
+        return urlAttribute?.contains("\${") ? ec.resource.expand(urlAttribute, "") : urlAttribute
     }
 
     UrlInstance makeUrlByType(String origUrl, String urlType, MNode parameterParentNode, String expandTransitionUrlString) {
@@ -1415,8 +1435,8 @@ class ScreenRenderImpl implements ScreenRender {
         String urlTypeExpanded = ec.resource.expand(urlType, "")
         switch (urlTypeExpanded) {
             // for transition we want a URL relative to the current screen, so just pass that to buildUrl
-            case "transition": suInfo = buildUrlInfo(origUrl); break
-            case "screen": suInfo = buildUrlInfo(origUrl); break
+            case "transition": suInfo = buildUrlInfo(expandUrlAttribute(origUrl)); break
+            case "screen": suInfo = buildUrlInfo(expandUrlAttribute(origUrl)); break
             case "content": throw new BaseArtifactException("The url-type of content is not yet supported"); break
             case "plain":
             default:
@@ -1990,7 +2010,7 @@ class ScreenRenderImpl implements ScreenRender {
                 // logger.warn("getFieldOptions parameters ${parameters}")
 
                 if (hasAllDepends) {
-                    UrlInstance transUrl = buildUrl(transition)
+                    UrlInstance transUrl = buildUrl(expandUrlAttribute(transition))
                     ScreenTest screenTest = ec.screen.makeTest().rootScreen(rootScreenLocation).skipJsonSerialize(true)
                     ScreenTest.ScreenTestRender str = screenTest.render(transUrl.getPathWithParams(), parameters, null)
 
@@ -2056,7 +2076,7 @@ class ScreenRenderImpl implements ScreenRender {
         // logger.warn("getFieldTransitionValue context ${ec.context.keySet()}")
         if (!hasAllDepends) return null
 
-        UrlInstance transUrl = buildUrl(transition)
+        UrlInstance transUrl = buildUrl(expandUrlAttribute(transition))
         ScreenTest screenTest = sfi.makeTest().rootScreen(rootScreenLocation)
         ScreenTest.ScreenTestRender str = screenTest.render(transUrl.getPathWithParams(), parameters, null)
         String output = str.getOutput()

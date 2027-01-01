@@ -22,6 +22,7 @@ import org.moqui.context.ArtifactExecutionInfo;
 import org.moqui.entity.EntityList;
 import org.moqui.entity.EntityValue;
 import org.moqui.impl.actions.XmlAction;
+import org.moqui.impl.context.ContextJavaUtil;
 import org.moqui.impl.context.ExecutionContextImpl;
 import org.moqui.impl.entity.EntityDefinition;
 import org.moqui.service.ServiceException;
@@ -401,6 +402,13 @@ public class ServiceDefinition {
             Object parameterValue = hasParameter ? parameters.get(parameterName) : null;
             if (hasParameter && parametersCopy != null) parametersCopy.remove(parameterName);
 
+            // records are passed by other services, for a direct call the service looks them up by ID
+            if (!ObjectUtilities.isEmpty(parameterValue) && !parameterInfo.isEntityTypeMatch(parameterValue) &&
+                    eci.artifactExecutionFacade.isDirectWebCall()) {
+                logger.warn("Not using value for parameter " + namePrefix + parameterName + " of service " + serviceName + ", is not a " + parameterInfo.type);
+                parameterValue = null;
+            }
+
             boolean parameterIsEmpty;
             boolean isString = false;
             boolean isCollection = false;
@@ -491,6 +499,11 @@ public class ServiceDefinition {
                 // if required and still empty (nothing from default), complain
                 if (parameterIsEmpty && validate && parameterInfo.required)
                     eci.messageFacade.addValidationError(null, namePrefix + parameterName, serviceName, eci.getL10n().localize("Field cannot be empty"), null);
+            }
+            if (parameterValue instanceof BigDecimal && ContextJavaUtil.isExtremeNumber((BigDecimal) parameterValue)) {
+                eci.messageFacade.addValidationError(null, namePrefix + parameterName, serviceName, eci.getL10n().localize("Number is too large or too small"), null);
+                parameterValue = null;
+                parameterIsEmpty = true;
             }
             // NOTE: not else because parameterIsEmpty may be changed
             if (!parameterIsEmpty) {

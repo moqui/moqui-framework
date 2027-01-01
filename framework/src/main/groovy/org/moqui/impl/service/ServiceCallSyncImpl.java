@@ -10,6 +10,7 @@ import org.moqui.impl.entity.EntitySqlException;
 import org.moqui.impl.service.runner.EntityAutoServiceRunner;
 import org.moqui.service.ServiceCallSync;
 import org.moqui.service.ServiceException;
+import org.moqui.util.ContextStack;
 import org.moqui.util.ObjectUtilities;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,7 +42,11 @@ public class ServiceCallSyncImpl extends ServiceCallImpl implements ServiceCallS
     @Override public ServiceCallSync name(String v, String n) { serviceNameInternal(null, v, n); return this; }
     @Override public ServiceCallSync name(String p, String v, String n) { serviceNameInternal(p, v, n); return this; }
 
-    @Override public ServiceCallSync parameters(Map<String, ?> map) { if (map != null) parameters.putAll(map); return this; }
+    @Override public ServiceCallSync parameters(Map<String, ?> map) {
+        if (map instanceof ContextStack && map == sfi.ecfi.getEci().contextStack) contextParameters = true;
+        if (map != null) parameters.putAll(map);
+        return this;
+    }
     @Override public ServiceCallSync parameter(String name, Object value) { parameters.put(name, value); return this; }
 
     @Override public ServiceCallSync ignoreTransaction(boolean it) { this.ignoreTransaction = it; return this; }
@@ -199,9 +204,18 @@ public class ServiceCallSyncImpl extends ServiceCallImpl implements ServiceCallS
 
         // always try to login the user if parameters are specified
         if (username != null && password != null && username.length() > 0 && password.length() > 0) {
+            // the calls of a list can share a transaction: one login per request
+            if (eci.getWeb() != null && eci.getWeb().getRequestParameters().get("_requestBodyJsonList") != null) {
+                if (ignorePreviousError) eci.messageFacade.popErrors();
+                eci.messageFacade.addError("A call in a list cannot have a username and password");
+                return null;
+            }
             userLoggedIn = eci.getUser().loginUser(username, password);
             // if user was not logged in we should already have an error message in place so just return
-            if (!userLoggedIn) return null;
+            if (!userLoggedIn) {
+                if (ignorePreviousError) eci.messageFacade.popErrors();
+                return null;
+            }
         }
 
         if (sd != null && "true".equals(sd.authenticate) && eci.userFacade.getUsername() == null && !eci.userFacade.getLoggedInAnonymous()) {
@@ -595,14 +609,16 @@ public class ServiceCallSyncImpl extends ServiceCallImpl implements ServiceCallS
 
                 try {
                     EntityDefinition ed = eci.getEntityFacade().getEntityDefinition(noun);
+                    Map<String, Object> entityParameters = "delete".equals(verb) ? currentParameters :
+                            EntityAutoServiceRunner.getEntityParameters(eci, ed, currentParameters, contextParameters);
                     if ("create".equals(verb)) {
-                        EntityAutoServiceRunner.createEntity(eci, ed, currentParameters, result, null);
+                        EntityAutoServiceRunner.createEntity(eci, ed, entityParameters, result, null);
                     } else if ("update".equals(verb)) {
-                        EntityAutoServiceRunner.updateEntity(eci, ed, currentParameters, result, null, null);
+                        EntityAutoServiceRunner.updateEntity(eci, ed, entityParameters, result, null, null);
                     } else if ("delete".equals(verb)) {
                         EntityAutoServiceRunner.deleteEntity(eci, ed, currentParameters);
                     } else if ("store".equals(verb)) {
-                        EntityAutoServiceRunner.storeEntity(eci, ed, currentParameters, result, null);
+                        EntityAutoServiceRunner.storeEntity(eci, ed, entityParameters, result, null);
                     }
 
                     // NOTE: no need to throw exception for other verbs, checked in advance when looking for valid service name by entity auto pattern

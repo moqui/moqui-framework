@@ -39,10 +39,14 @@ import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
 import java.sql.Timestamp
+import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
 
 @CompileStatic
 class MoquiShiroRealm implements Realm, Authorizer {
     protected final static Logger logger = LoggerFactory.getLogger(MoquiShiroRealm.class)
+    // last UserLoginHistory write time per userId; claimed atomically so concurrent logins don't race on the PK
+    protected final static ConcurrentHashMap<String, Long> lastLoginHistoryByUser = new ConcurrentHashMap<>()
 
     protected ExecutionContextFactoryImpl ecfi
     protected String realmName = "moquiRealm"
@@ -72,8 +76,9 @@ class MoquiShiroRealm implements Realm, Authorizer {
     }
 
     static EntityValue loginPrePassword(ExecutionContextImpl eci, String username) {
+        // not from the cache: a request between the update and the commit of a disabled account puts the old value back
         EntityValue newUserAccount = eci.entity.find("moqui.security.UserAccount").condition("username", username)
-                .useCache(true).disableAuthz().one()
+                .useCache(false).disableAuthz().one()
 
         if (newUserAccount == null) {
             // case-insensitive lookup by username
@@ -101,14 +106,14 @@ class MoquiShiroRealm implements Realm, Authorizer {
                 if (reEnableTime > eci.user.nowTimestamp) {
                     // only blow up if the re-enable time is not passed
                     eci.service.sync().name("org.moqui.impl.UserServices.increment#UserAccountFailedLogins")
-                            .parameter("userId", newUserAccount.userId).requireNewTransaction(true).call()
+                            .parameter("userId", newUserAccount.userId).ignorePreviousError(true).requireNewTransaction(true).call()
                     throw new ExcessiveAttemptsException(eci.resource.expand('Authenticate failed for user ${newUserAccount.username} because account is disabled and will not be re-enabled until ${reEnableTime} [DISTMP].',
                             '', [newUserAccount:newUserAccount, reEnableTime:reEnableTime]))
                 }
             } else {
                 // account permanently disabled
                 eci.service.sync().name("org.moqui.impl.UserServices.increment#UserAccountFailedLogins")
-                        .parameters((Map<String, Object>) [userId:newUserAccount.userId]).requireNewTransaction(true).call()
+                        .parameters((Map<String, Object>) [userId:newUserAccount.userId]).ignorePreviousError(true).requireNewTransaction(true).call()
                 throw new DisabledAccountException(eci.resource.expand('Authenticate failed for user ${newUserAccount.username} because account is disabled and is not schedule to be automatically re-enabled [DISPRM].',
                         '', [newUserAccount:newUserAccount]))
             }
@@ -147,8 +152,11 @@ class MoquiShiroRealm implements Realm, Authorizer {
         // check if the user requires an additional authentication factor step
         // do this after checking for require password change and expired password for better user experience
         if (!(token instanceof ForceLoginToken)) {
-            boolean secondReqd = eci.ecfi.serviceFacade.sync().name("org.moqui.impl.UserServices.get#UserAuthcFactorRequired")
-                    .parameter("userId", userId).disableAuthz().call()?.secondFactorRequired ?: false
+            // a service does not run and returns null when there is an error message already, for example from a failed login
+            //     with other credentials in the same request: run it anyway, and take no answer as required
+            Map factorResult = eci.ecfi.serviceFacade.sync().name("org.moqui.impl.UserServices.get#UserAuthcFactorRequired")
+                    .parameter("userId", userId).ignorePreviousError(true).disableAuthz().call()
+            boolean secondReqd = factorResult?.secondFactorRequired != false
             // if the user requires authentication, throw a SecondFactorRequiredException so that UserFacadeImpl.groovy can catch the error and perform the appropriate action.
             if (secondReqd) {
                 throw new SecondFactorRequiredException(eci.ecfi.resource.expand('Authentication code required for user ${username}',
@@ -157,41 +165,9 @@ class MoquiShiroRealm implements Realm, Authorizer {
         }
 
         // check ipAllowed if on UserAccount or any UserGroup a member of
-        String clientIp = eci.userFacade.getClientIp()
-        if (clientIp == null || clientIp.isEmpty()) {
-            if (eci.web != null) logger.warn("Web login with no client IP for userId ${newUserAccount.userId}, not checking ipAllowed")
-        } else {
-            ArrayList<String> ipAllowedList = new ArrayList<>()
-            String uaIpAllowed = newUserAccount.getNoCheckSimple("ipAllowed")
-            if (uaIpAllowed != null && !uaIpAllowed.isEmpty()) ipAllowedList.add(uaIpAllowed)
-
-            EntityList ugmList = eci.entityFacade.find("moqui.security.UserGroupMember")
-                    .condition("userId", newUserAccount.getNoCheckSimple("userId"))
-                    .disableAuthz().useCache(true).list()
-                    .filterByDate(null, null, eci.userFacade.nowTimestamp)
-            ArrayList<String> userGroupIdList = new ArrayList<>()
-            for (EntityValue ugm in ugmList) userGroupIdList.add((String) ugm.get("userGroupId"))
-            userGroupIdList.add("ALL_USERS")
-            EntityList ugList = eci.entityFacade.find("moqui.security.UserGroup")
-                    .condition("ipAllowed", EntityCondition.IS_NOT_NULL, null)
-                    .condition("userGroupId", EntityCondition.IN, userGroupIdList).disableAuthz().useCache(false).list()
-            for (EntityValue ug in ugList) ipAllowedList.add((String) ug.getNoCheckSimple("ipAllowed"))
-
-            int ipAllowedListSize = ipAllowedList.size()
-            if (ipAllowedListSize > 0) {
-                boolean anyMatches = false
-                for (int i = 0; i < ipAllowedListSize; i++) {
-                    String pattern = (String) ipAllowedList.get(i)
-                    if (WebUtilities.ipMatches(pattern, clientIp)) {
-                        anyMatches = true
-                        break
-                    }
-                }
-                if (!anyMatches) throw new AccountException(
-                        eci.resource.expand('Authenticate failed for user ${newUserAccount.username} because client IP ${clientIp} is not in allowed list for user or group.',
-                        '', [newUserAccount:newUserAccount, clientIp:clientIp]))
-            }
-        }
+        if (!isClientIpAllowed(eci, newUserAccount)) throw new AccountException(
+                eci.resource.expand('Authenticate failed for user ${newUserAccount.username} because client IP ${clientIp} is not in allowed list for user or group.',
+                '', [newUserAccount:newUserAccount, clientIp:eci.userFacade.getClientIp()]))
 
         // no more auth failures? record the various account state updates, hasLoggedOut=N
         if (newUserAccount.getNoCheckSimple("successiveFailedLogins") || "Y".equals(newUserAccount.getNoCheckSimple("disabled")) ||
@@ -199,7 +175,7 @@ class MoquiShiroRealm implements Realm, Authorizer {
             try {
                 eci.service.sync().name("update", "moqui.security.UserAccount")
                         .parameters([userId:newUserAccount.userId, successiveFailedLogins:0, disabled:"N", disabledDateTime:null, hasLoggedOut:"N"])
-                        .disableAuthz().call()
+                        .ignorePreviousError(true).disableAuthz().call()
             } catch (Exception e) {
                 logger.warn("Error resetting UserAccount login status", e)
             }
@@ -211,7 +187,7 @@ class MoquiShiroRealm implements Realm, Authorizer {
         if (visit != null) {
             if (!visit.getNoCheckSimple("userId")) {
                 eci.service.sync().name("update", "moqui.server.Visit").parameter("visitId", visit.visitId)
-                        .parameter("userId", newUserAccount.userId).disableAuthz().call()
+                        .parameter("userId", newUserAccount.userId).ignorePreviousError(true).disableAuthz().call()
             }
             if (!visit.getNoCheckSimple("clientIpCountryGeoId") && !visit.getNoCheckSimple("clientIpTimeZone")) {
                 MNode ssNode = eci.ecfi.confXmlRoot.first("server-stats")
@@ -223,6 +199,39 @@ class MoquiShiroRealm implements Realm, Authorizer {
         }
     }
 
+    /** Check the current client IP against ipAllowed on the UserAccount and any UserGroup the user is a member of, true if none set */
+    static boolean isClientIpAllowed(ExecutionContextImpl eci, EntityValue userAccount) {
+        String clientIp = eci.userFacade.getClientIp()
+        if (clientIp == null || clientIp.isEmpty()) {
+            if (eci.web != null) logger.warn("Web login with no client IP for userId ${userAccount.userId}, not checking ipAllowed")
+            return true
+        }
+
+        ArrayList<String> ipAllowedList = new ArrayList<>()
+        String uaIpAllowed = userAccount.getNoCheckSimple("ipAllowed")
+        if (uaIpAllowed != null && !uaIpAllowed.isEmpty()) ipAllowedList.add(uaIpAllowed)
+
+        EntityList ugmList = eci.entityFacade.find("moqui.security.UserGroupMember")
+                .condition("userId", userAccount.getNoCheckSimple("userId"))
+                .disableAuthz().useCache(true).list()
+                .filterByDate(null, null, eci.userFacade.nowTimestamp)
+        ArrayList<String> userGroupIdList = new ArrayList<>()
+        for (EntityValue ugm in ugmList) userGroupIdList.add((String) ugm.get("userGroupId"))
+        userGroupIdList.add("ALL_USERS")
+        EntityList ugList = eci.entityFacade.find("moqui.security.UserGroup")
+                .condition("ipAllowed", EntityCondition.IS_NOT_NULL, null)
+                .condition("userGroupId", EntityCondition.IN, userGroupIdList).disableAuthz().useCache(false).list()
+        for (EntityValue ug in ugList) ipAllowedList.add((String) ug.getNoCheckSimple("ipAllowed"))
+
+        int ipAllowedListSize = ipAllowedList.size()
+        if (ipAllowedListSize == 0) return true
+        for (int i = 0; i < ipAllowedListSize; i++) {
+            String pattern = (String) ipAllowedList.get(i)
+            if (WebUtilities.ipMatches(pattern, clientIp)) return true
+        }
+        return false
+    }
+
     static void loginSaveHistory(ExecutionContextImpl eci, String userId, String passwordUsed, boolean successful) {
         // track the UserLoginHistory, whether the above succeeded or failed (ie even if an exception was thrown)
         if (!eci.getSkipStats()) {
@@ -231,6 +240,9 @@ class MoquiShiroRealm implements Realm, Authorizer {
                 Timestamp fromDate = eci.getUser().getNowTimestamp()
                 // look for login history in the last minute, if any found don't create UserLoginHistory
                 Timestamp recentDate = new Timestamp(fromDate.getTime() - 60000)
+                long now = fromDate.getTime()
+                Long last = lastLoginHistoryByUser.putIfAbsent(userId, now)
+                if (last != null && (now - last.longValue() < 60000L || !lastLoginHistoryByUser.replace(userId, last, now))) return
 
                 Map<String, Object> ulhContext = [userId:userId, fromDate:fromDate,
                         visitId:eci.user.visitId, successfulLogin:(successful?"Y":"N")] as Map<String, Object>
@@ -242,7 +254,7 @@ class MoquiShiroRealm implements Realm, Authorizer {
                                 .condition("fromDate", EntityCondition.GREATER_THAN, recentDate).disableAuthz().count()
                         if (recentUlh == 0) {
                             eci.ecfi.serviceFacade.sync().name("create", "moqui.security.UserLoginHistory")
-                                    .parameters(ulhContext).disableAuthz().call()
+                                    .parameters(ulhContext).ignorePreviousError(true).disableAuthz().call()
                         } else {
                             if (logger.isDebugEnabled()) logger.debug("Not creating UserLoginHistory, found existing record for userId ${userId} and more recent than ${recentDate}")
                         }
@@ -253,6 +265,12 @@ class MoquiShiroRealm implements Realm, Authorizer {
                 })
             }
         }
+    }
+
+    /** create the salted SimpleAuthenticationInfo object */
+    private SaltedAuthenticationInfo saltedInfo(String username, EntityValue userAccount) {
+        String salt = (userAccount.passwordSalt ?: '') as String
+        return new SimpleAuthenticationInfo(username, userAccount.currentPassword, new SimpleByteSource(salt), realmName)
     }
 
     @Override
@@ -268,19 +286,24 @@ class MoquiShiroRealm implements Realm, Authorizer {
             EntityValue newUserAccount = loginPrePassword(eci, username)
             userId = newUserAccount.getString("userId")
 
-            // create the salted SimpleAuthenticationInfo object
-            String salt = (newUserAccount.passwordSalt ?: '') as String
-            SimpleByteSource saltBs = new SimpleByteSource(salt)
-            info = new SimpleAuthenticationInfo(username, newUserAccount.currentPassword, saltBs, realmName)
-            if (!isForceLogin) {
-                // check the password (credentials for this case)
-                CredentialsMatcher cm = ecfi.getCredentialsMatcher((String) newUserAccount.passwordHashType, "Y".equals(newUserAccount.passwordBase64))
-                if (!cm.doCredentialsMatch(token, info)) {
-                    // if failed on password, increment in new transaction to make sure it sticks
-                    ecfi.serviceFacade.sync().name("org.moqui.impl.UserServices.increment#UserAccountFailedLogins")
-                            .parameters((Map<String, Object>) [userId:newUserAccount.userId]).requireNewTransaction(true).call()
-                    throw new IncorrectCredentialsException(ecfi.resource.expand('Password incorrect for username ${username}','',[username:username]))
-                }
+            if (isForceLogin) {
+                info = saltedInfo(username, newUserAccount)
+            } else {
+                newUserAccount = LoginGate.oneByOne(userId, {
+                    // the account as it is now
+                    EntityValue currentAccount = loginPrePassword(eci, username)
+                    // check the password (credentials for this case)
+                    CredentialsMatcher cm = ecfi.getCredentialsMatcher((String) currentAccount.passwordHashType, "Y".equals(currentAccount.passwordBase64))
+                    if (!cm.doCredentialsMatch(token, saltedInfo(username, currentAccount))) {
+                        // if failed on password, increment in new transaction to make sure it sticks
+                        ecfi.serviceFacade.sync().name("org.moqui.impl.UserServices.increment#UserAccountFailedLogins")
+                                .parameters((Map<String, Object>) [userId:currentAccount.userId]).ignorePreviousError(true).requireNewTransaction(true).call()
+                        throw new IncorrectCredentialsException(ecfi.resource.expand('Password incorrect for username ${username}','',[username:username]))
+                    }
+                    return currentAccount
+                } as Callable<EntityValue>)
+                if (newUserAccount == null) throw new ExcessiveAttemptsException("Too many login attempts at the same time")
+                info = saltedInfo(username, newUserAccount)
             }
 
             // credentials matched
@@ -300,17 +323,31 @@ class MoquiShiroRealm implements Realm, Authorizer {
         return info
     }
 
+    /** Check a username and password outside of a login, for example for SMTP. Same account checks and count of failures as
+     * a login, a user who has to change their password first is refused. */
     static boolean checkCredentials(String username, String password, ExecutionContextFactoryImpl ecfi) {
-        EntityValue newUserAccount = ecfi.entity.find("moqui.security.UserAccount").condition("username", username)
-                .useCache(true).disableAuthz().one()
-
-        String salt = (newUserAccount.passwordSalt ?: '') as String
-        SimpleByteSource saltBs = new SimpleByteSource(salt)
-        SimpleAuthenticationInfo info = new SimpleAuthenticationInfo(username, newUserAccount.currentPassword, saltBs, "moquiRealm")
-
-        CredentialsMatcher cm = ecfi.getCredentialsMatcher((String) newUserAccount.passwordHashType, "Y".equals(newUserAccount.passwordBase64))
-        UsernamePasswordToken token = new UsernamePasswordToken(username, password)
-        return cm.doCredentialsMatch(token, info)
+        if (username == null || username.isEmpty() || password == null || password.isEmpty()) return false
+        ExecutionContextImpl eci = ecfi.getEci()
+        try {
+            String userId = loginPrePassword(eci, username).getString("userId")
+            Boolean matched = LoginGate.oneByOne(userId, {
+                // the account as it is now
+                EntityValue userAccount = loginPrePassword(eci, username)
+                CredentialsMatcher cm = ecfi.getCredentialsMatcher((String) userAccount.passwordHashType, "Y".equals(userAccount.passwordBase64))
+                SimpleAuthenticationInfo info = new SimpleAuthenticationInfo(username, userAccount.currentPassword,
+                        new SimpleByteSource((userAccount.passwordSalt ?: '') as String), "moquiRealm")
+                if (!userAccount.currentPassword || !cm.doCredentialsMatch(new UsernamePasswordToken(username, password), info)) {
+                    eci.serviceFacade.sync().name("org.moqui.impl.UserServices.increment#UserAccountFailedLogins")
+                            .parameters((Map<String, Object>) [userId:userId]).ignorePreviousError(true).requireNewTransaction(true).call()
+                    return Boolean.FALSE
+                }
+                return (Boolean) !"Y".equals(userAccount.getNoCheckSimple("requirePasswordChange"))
+            } as Callable<Boolean>)
+            return matched != null && matched.booleanValue()
+        } catch (AuthenticationException e) {
+            logger.warn("Credentials not accepted for username ${username}: ${e.getClass().getSimpleName()}: ${e.message}")
+            return false
+        }
     }
 
     static class ForceLoginToken extends UsernamePasswordToken {

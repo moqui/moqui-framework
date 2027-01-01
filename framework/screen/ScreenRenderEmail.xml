@@ -40,16 +40,16 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets><render-mode>
         <text type="html"><![CDATA[
 <html><body>
-    <h2>${title}</h2>
+    <h2>${title?html}</h2>
 
     <#if curScreenUrl?has_content>
-        <p><a href="${curScreenUrl}">${curScreenUrl}</a></p>
+        <p><a href="${curScreenUrl?html}">${curScreenUrl?html}</a></p>
     </#if>
 
     <#list bodyParmKeys as parmName>
         <#assign parmValue = bodyParameters.get(parmName)!>
         <#if parmValue?has_content>
-            <div><strong>${parmName}</strong>: ${parmValue}</div>
+            <div><strong>${parmName?html}</strong>: ${parmValue?html}</div>
         </#if>
     </#list>
 </body></html>

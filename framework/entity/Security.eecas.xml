@@ -17,8 +17,101 @@ along with this software (see the LICENSE.md file). If not, see
             on-create="true" on-update="true" on-delete="true" run-before="true">
         <actions><script>org.moqui.impl.util.UserSecurityChecks.assertPrivilegedGroupMembership(ec, userGroupId as String)</script></actions>
     </eeca>
+    <eeca id="UserAccountPrivileged" entity="moqui.security.UserAccount"
+            on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>org.moqui.impl.util.UserSecurityChecks.assertPrivilegedAccountUpdate(ec, entityValue, originalValue, eecaOperation == 'delete')</script></actions>
+    </eeca>
     <eeca id="UserGroupPermissionSealed" entity="moqui.security.UserGroupPermission"
             on-create="true" on-update="true" on-delete="true" run-before="true">
         <actions><script>org.moqui.impl.util.UserSecurityChecks.assertSealedPermissionGrant(ec, userPermissionId as String)</script></actions>
+    </eeca>
+
+    <!-- permission for settings with expressions -->
+    <eeca id="DataDocumentExpression" entity="moqui.entity.document.DataDocument"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>org.moqui.impl.util.UserSecurityChecks.assertExpressionFields(ec, entityValue, originalValue,
+                ['documentTitle'], ['manualDataServiceName', 'manualMappingServiceName'])</script></actions>
+    </eeca>
+    <eeca id="DataDocumentFieldExpression" entity="moqui.entity.document.DataDocumentField"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <condition><expression>entityValue.fieldPath?.contains('(')</expression></condition>
+        <actions><script>org.moqui.impl.util.UserSecurityChecks.assertExpressionField(ec, entityValue, originalValue, 'fieldPath')</script></actions>
+    </eeca>
+    <eeca id="DataDocumentLinkExpression" entity="moqui.entity.document.DataDocumentLink"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>org.moqui.impl.util.UserSecurityChecks.assertExpressionFields(ec, entityValue, originalValue,
+                ['label', 'linkUrl'], ['linkCondition'])</script></actions>
+    </eeca>
+    <eeca id="DbFormExpression" entity="moqui.screen.form.DbForm"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>org.moqui.impl.util.UserSecurityChecks.assertExpressionFields(ec, entityValue, originalValue,
+                [], ['modifyXmlScreenForm'])</script></actions>
+    </eeca>
+    <eeca id="DbFormFieldExpression" entity="moqui.screen.form.DbFormField"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>org.moqui.impl.util.UserSecurityChecks.assertExpressionFields(ec, entityValue, originalValue,
+                ['title', 'tooltip'], ['condition', 'entryName'])</script></actions>
+    </eeca>
+    <eeca id="DbFormFieldAttributeExpression" entity="moqui.screen.form.DbFormFieldAttribute"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>
+            boolean isPlain = org.moqui.impl.util.UserSecurityChecks.PLAIN_FIELD_ATTRIBUTES.contains(entityValue.attributeName)
+            org.moqui.impl.util.UserSecurityChecks.assertExpressionFields(ec, entityValue, originalValue,
+                    isPlain ? ['value'] : [], isPlain ? [] : ['value'])
+        </script></actions>
+    </eeca>
+    <eeca id="DbFormFieldOptionExpression" entity="moqui.screen.form.DbFormFieldOption"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>org.moqui.impl.util.UserSecurityChecks.assertExpressionFields(ec, entityValue, originalValue,
+                ['keyValue', 'text'], [])</script></actions>
+    </eeca>
+    <eeca id="DbFormFieldEntOptsExpression" entity="moqui.screen.form.DbFormFieldEntOpts"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>
+            if (entityValue.entityName &amp;&amp; !(entityValue.entityName ==~ /moqui\.basic\.\w+/))
+                org.moqui.impl.util.UserSecurityChecks.assertFieldChange(ec, entityValue, originalValue, 'entityName',
+                        'entity ' + entityValue.entityName + ' for form options')
+            org.moqui.impl.util.UserSecurityChecks.assertExpressionFields(ec, entityValue, originalValue, ['text'], [])
+        </script></actions>
+    </eeca>
+    <eeca id="DbFormFieldEntOptsCondExpression" entity="moqui.screen.form.DbFormFieldEntOptsCond"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>org.moqui.impl.util.UserSecurityChecks.assertExpressionFields(ec, entityValue, originalValue,
+                ['value'], ['entityFieldName'])</script></actions>
+    </eeca>
+    <eeca id="DbFormFieldEntOptsOrderExpression" entity="moqui.screen.form.DbFormFieldEntOptsOrder"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>org.moqui.impl.util.UserSecurityChecks.assertExpressionFields(ec, entityValue, originalValue,
+                ['entityFieldName'], [])</script></actions>
+    </eeca>
+    <eeca id="FormResponseExpression" entity="moqui.screen.form.FormResponse"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <condition><expression>entityValue.formLocation &amp;&amp; !(entityValue.formLocation ==~ /((moqui\.screen\.form\.)?DbForm#|component:\/\/)[^$"\\]*/)</expression></condition>
+        <actions><script>org.moqui.impl.util.UserSecurityChecks.assertFieldChange(ec, entityValue, originalValue, 'formLocation',
+                'form location ' + entityValue.formLocation)</script></actions>
+    </eeca>
+    <eeca id="ScreenThemeResourceExpression" entity="moqui.screen.ScreenThemeResource"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <condition><expression><![CDATA[org.moqui.impl.util.UserSecurityChecks.hasExpression(entityValue.resourceValue) ||
+                entityValue.resourceValue =~ /#\{|[<\[]\/?[#@=]/]]></expression></condition>
+        <actions><script>org.moqui.impl.util.UserSecurityChecks.assertExpressionField(ec, entityValue, originalValue, 'resourceValue')</script></actions>
+    </eeca>
+    <eeca id="SubscreensItemLocation" entity="moqui.screen.SubscreensItem"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>org.moqui.impl.util.UserSecurityChecks.assertComponentLocation(ec, entityValue, originalValue, 'subscreenLocation')</script></actions>
+    </eeca>
+    <eeca id="WikiSpaceExpression" entity="moqui.resource.wiki.WikiSpace"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>
+            if (entityValue.decoratorScreenLocation &amp;&amp; !(entityValue.decoratorScreenLocation ==~ /component:\/\/[\w\/.\-]+/))
+                org.moqui.impl.util.UserSecurityChecks.assertFieldChange(ec, entityValue, originalValue, 'decoratorScreenLocation',
+                        'screen location ' + entityValue.decoratorScreenLocation)
+            if (entityValue.rootPageLocation &amp;&amp; (org.moqui.impl.util.UserSecurityChecks.isTemplateLocation(ec, entityValue.rootPageLocation) ||
+                    !(entityValue.rootPageLocation ==~ '(dbresource://|content://\\w+/|runtime://)?WikiSpace/' + entityValue.wikiSpaceId + '\\.[\\w.]+')))
+                org.moqui.impl.util.UserSecurityChecks.assertFieldChange(ec, entityValue, originalValue, 'rootPageLocation',
+                        'wiki root page location ' + entityValue.rootPageLocation)
+            org.moqui.impl.util.UserSecurityChecks.assertExpressionFields(ec, entityValue, originalValue,
+                    ['publicPageUrl', 'publicAttachmentUrl', 'publicBlogUrl'], [])
+        </script></actions>
     </eeca>
 </eecas>

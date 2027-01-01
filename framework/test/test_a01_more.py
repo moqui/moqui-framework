@@ -34,24 +34,23 @@ def test_status_from_loopback_is_json(http, base_url, require_server):
 
 
 def test_status_x_forwarded_for_does_not_grant_access_from_spoofed_loopback(http, base_url, require_server):
-    # Connecting from loopback is already allowed; spoofing a public IP should not be required.
-    # If Jetty trusts X-Forwarded-For as the client, a non-allow-list IP would hide /status.
+    # With a forwarding header and no webapp_client_ip_header the client is a proxy, maybe on this machine: no status.
+    # With webapp_client_ip_header set the client IP is from that header.
     r = http.get(
         base_url + "/status",
         headers={"X-Forwarded-For": "8.8.8.8"},
         timeout=10,
     )
-    # Either still loopback (header ignored) or 200 empty / not JSON. Must not dump extra sensitive keys.
+    # Empty, or utilization JSON if the client IP is allowed. Must not dump extra sensitive keys.
     body = (r.text or "").lower()
     assert "datasources" not in body
     assert "vmvendor" not in body
-    # From loopback, utilization JSON should still be returned (forwarded-for is not the client IP).
     if r.content:
         assert r.status_code == 200
         assert "utilization" in body or "heap" in body or r.text.strip().startswith("{")
 
 
-def test_status_forwarded_for_header_does_not_hide_loopback(http, base_url, require_server):
+def test_status_forwarded_header_has_no_sensitive_keys(http, base_url, require_server):
     r = http.get(
         base_url + "/status",
         headers={"Forwarded": "for=8.8.8.8"},

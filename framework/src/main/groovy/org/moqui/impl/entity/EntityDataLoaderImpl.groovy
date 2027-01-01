@@ -72,6 +72,7 @@ class EntityDataLoaderImpl implements EntityDataLoader {
     boolean disableFkCreate = false
     boolean disableDataFeed = false
     boolean restrictSensitiveEntities = false
+    boolean recordsOnly = false
 
     char csvDelimiter = ','
     char csvCommentStart = '#'
@@ -126,6 +127,7 @@ class EntityDataLoaderImpl implements EntityDataLoader {
     @Override EntityDataLoader disableFkCreate(boolean disable) { disableFkCreate = disable; return this }
     @Override EntityDataLoader disableDataFeed(boolean disable) { disableDataFeed = disable; return this }
     @Override EntityDataLoader restrictSensitiveEntities(boolean restrict) { restrictSensitiveEntities = restrict; return this }
+    @Override EntityDataLoader recordsOnly(boolean recordsOnly) { this.recordsOnly = recordsOnly; return this }
 
     @Override EntityDataLoader csvDelimiter(char delimiter) { this.csvDelimiter = delimiter; return this }
     @Override EntityDataLoader csvCommentStart(char commentStart) { this.csvCommentStart = commentStart; return this }
@@ -543,6 +545,10 @@ class EntityDataLoaderImpl implements EntityDataLoader {
             if (edli.restrictSensitiveEntities && WebUtilities.isRestrictedGenericEntity(value.resolveEntityName())) {
                 throw new EntityException("Entity ${value.resolveEntityName()} is not allowed in this data load")
             }
+            if (edli.recordsOnly && WebUtilities.isUserAccountEntity(value.resolveEntityName())) {
+                WebUtilities.removeUserAccountSecretsFromMap(value)
+                WebUtilities.removeUserAccountIdentityFromMap(value)
+            }
             boolean tryInsert = edli.useTryInsert
             if (tryInsert && value instanceof EntityValueBase) {
                 EntityValueBase evb = (EntityValueBase) value
@@ -585,6 +591,11 @@ class EntityDataLoaderImpl implements EntityDataLoader {
             }
             EntityDefinition ed = ec.entityFacade.getEntityDefinition(entityName)
             if (ed == null) throw new BaseException("Could not find entity ${entityName}")
+            if (edli.restrictSensitiveEntities) EntityAutoServiceRunner.checkNestedEntities(ec.entityFacade, ed, value, edli.recordsOnly)
+            if (edli.recordsOnly && WebUtilities.isUserAccountEntity(ed.getFullEntityName())) {
+                WebUtilities.removeUserAccountSecretsFromMap(value)
+                WebUtilities.removeUserAccountIdentityFromMap(value)
+            }
             if (edli.onlyCreate) {
                 EntityList el = ec.entityFacade.getValueListFromPlainMap(value, entityName)
                 int elSize = el.size()
@@ -613,6 +624,12 @@ class EntityDataLoaderImpl implements EntityDataLoader {
             }
         }
         void handleService(ServiceCallSync scs, String location) {
+            if (edli.recordsOnly) throw new EntityException("Service ${scs.getServiceName()} is not allowed in this data load")
+            if (edli.restrictSensitiveEntities && sfi.isEntityAutoPattern(scs.getServiceName())) {
+                String entityName = ServiceDefinition.getNounFromName(scs.getServiceName())
+                if (WebUtilities.isRestrictedGenericEntity(entityName))
+                    throw new EntityException("Entity ${entityName} is not allowed in this data load")
+            }
             if (edli.onlyCreate) {
                 String msg = "Not calling service ${scs.getServiceName()}, running with only insert"
                 logger.info(msg)

@@ -38,7 +38,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="saveToLocation" type="text-long"><description>Expandable String for resource location to save to, only save to location if specified</description></field>
         <field name="emailTemplateId" type="id"><description>EmailTemplate to use to send by email, generally of type EMT_SCREEN_RENDER,
             for default use the Default Screen Render template (set to 'SCREEN_RENDER'); only sends email if specified</description></field>
-        <field name="emailSubject" type="text-long"/>
+        <field name="emailSubject" type="text-long"><description>Expandable String, except when userId is set (scheduled for a
+            user) only the default date expression in it is replaced</description></field>
         <field name="userId" type="id"><description>Send email to UserAccount.emailAddress for the user</description></field>
         <field name="userGroupId" type="id"><description>Send email to UserAccount.emailAddress for each user in the group</description></field>
         <!-- FUTURE: consider adding 'topic' field for sending a Notification when a screen render is done, along with info about

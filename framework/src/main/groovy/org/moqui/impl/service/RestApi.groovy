@@ -192,6 +192,12 @@ class RestApi {
             requireAuthentication = methodNode.attribute("require-authentication") ?: pathNode.requireAuthentication ?: "true"
         }
         abstract RestResult run(List<String> pathList, ExecutionContext ec)
+        /** Without a login one request is one call: a list would pass the request limits of the proxy */
+        protected void checkOneCall(ExecutionContext ec) {
+            if (requireAuthentication && !"true".equals(requireAuthentication) && !ec.user.username &&
+                    ec.web?.requestParameters?.get("_requestBodyJsonList"))
+                throw new MethodNotSupportedException("This path takes one call at a time, not a list")
+        }
         abstract void addToSwaggerMap(Map<String, Object> swaggerMap, Map<String, Map<String, Object>> resourceMap)
         abstract Map<String, Object> getRamlMap(Map<String, Object> typesMap)
         abstract void toString(int level, StringBuilder sb)
@@ -233,6 +239,7 @@ class RestApi {
             serviceName = serviceNode.attribute("name")
         }
         RestResult run(List<String> pathList, ExecutionContext ec) {
+            checkOneCall(ec)
             if ((requireAuthentication == null || requireAuthentication.length() == 0 || "true".equals(requireAuthentication)) &&
                     !ec.getUser().getUsername()) {
                 throw new AuthenticationRequiredException("User must be logged in to call service ${serviceName}")
@@ -351,6 +358,7 @@ class RestApi {
             operation = entityNode.attribute("operation")
         }
         RestResult run(List<String> pathList, ExecutionContext ec) {
+            checkOneCall(ec)
             // for entity ops authc always required
             if ((requireAuthentication == null || requireAuthentication.length() == 0 || "true".equals(requireAuthentication)) &&
                     !ec.getUser().getUsername()) {

@@ -4,6 +4,7 @@
  */
 import org.moqui.context.ExecutionContext
 import org.moqui.entity.EntityValue
+import org.moqui.impl.context.ExecutionContextFactoryImpl
 import org.moqui.impl.context.ExecutionContextImpl
 import org.moqui.impl.screen.WebFacadeStub
 import org.moqui.screen.ScreenTest
@@ -88,6 +89,13 @@ class SecurityTestSupport {
     static final String MFA_USER_ID = "SEC_MFA_TOTP"
     static final String MFA_FACTOR_ID = "SEC_MFA_TOTP_FACTOR"
     static final String MFA_CODE = "87654321"
+    // Their passwords are changed over HTTP by test_a07_more.py, and set back on every run.
+    static final String PWC_USERNAME = "sec.pw.change"
+    static final String PWC_PASSWORD = "SecPwChange1!!"
+    static final String PWC_USER_ID = "SEC_PW_CHANGE"
+    static final String PWO_USERNAME = "sec.pw.other"
+    static final String PWO_PASSWORD = "SecPwOther1!!"
+    static final String PWO_USER_ID = "SEC_PW_OTHER"
     // Tarpit fixtures: dedicated group so a lock does not starve john.doe / other sec.* users.
     static final String TAP_USERNAME = "sec.tap.user"
     static final String TAP_PASSWORD = "SecTapUser1!!"
@@ -171,6 +179,8 @@ class SecurityTestSupport {
             ensureLoginKey(ec)
             ensureUser(ec, MFA_USER_ID, MFA_USERNAME, MFA_PASSWORD, NONE_GROUP_ID)
             ensureMfaFactor(ec)
+            resetPassword(ec, ensureUser(ec, PWC_USER_ID, PWC_USERNAME, PWC_PASSWORD, NONE_GROUP_ID), PWC_PASSWORD)
+            resetPassword(ec, ensureUser(ec, PWO_USER_ID, PWO_USERNAME, PWO_PASSWORD, NONE_GROUP_ID), PWO_PASSWORD)
             ensureTarpitFixtures(ec)
             ensureUser(ec, TAP_USER_ID, TAP_USERNAME, TAP_PASSWORD, TAP_GROUP_ID)
         }
@@ -348,6 +358,16 @@ class SecurityTestSupport {
         }
         if (username == LOCK_USERNAME) resetLockAccount(ec)
         return userId
+    }
+
+    /** Set the password directly: update#PasswordInternal refuses the current password and those in the history. */
+    static void resetPassword(ExecutionContext ec, String userId, String password) {
+        String salt = ExecutionContextFactoryImpl.getRandomSalt()
+        ec.service.sync().name("update", "moqui.security.UserAccount")
+                .parameters([userId: userId, currentPassword: eci(ec).ecfi.getSimpleHash(password, salt), passwordSalt: salt,
+                             passwordHashType: eci(ec).ecfi.getPasswordHashType(), passwordBase64: "N",
+                             disabled: "N", successiveFailedLogins: 0, disabledDateTime: null])
+                .disableAuthz().requireNewTransaction(true).call()
     }
 
     static void ensureIpAllowed(ExecutionContext ec, String userId, String ipAllowed) {

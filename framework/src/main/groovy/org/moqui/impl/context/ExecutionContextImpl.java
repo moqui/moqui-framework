@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Future;
 
 import javax.annotation.Nonnull;
@@ -184,7 +185,7 @@ public class ExecutionContextImpl implements ExecutionContext {
         // now that we have the webFacade in place we can do init UserFacade
         userFacade.initFromHttpRequest(request, response);
         // for convenience (and more consistent code in screen actions, services, etc) add all requestParameters to the context
-        contextStack.putAll(webFacadeImpl.getRequestParameters());
+        putRequestParameters(webFacadeImpl.getRequestParameters());
         // this is the beginning of a request, so trigger before-request actions
         wfi.runBeforeRequestActions();
 
@@ -200,7 +201,14 @@ public class ExecutionContextImpl implements ExecutionContext {
     public void setWebFacade(WebFacade wf) {
         webFacade = wf;
         if (wf instanceof WebFacadeImpl) webFacadeImpl = (WebFacadeImpl) wf;
-        contextStack.putAll(webFacade.getRequestParameters());
+        putRequestParameters(webFacade.getRequestParameters());
+    }
+    /** Names of the framework that screens, actions and templates count on: a request value never takes their place. A
+     * template goes on after a line that fails, so a broken name there lets other request values through. */
+    private static final Set<String> FRAMEWORK_NAMES = Set.of("ec", "sri", "context", "Static", "null");
+    private void putRequestParameters(Map<String, Object> requestParameters) {
+        for (Map.Entry<String, Object> parameter : requestParameters.entrySet())
+            if (!FRAMEWORK_NAMES.contains(parameter.getKey())) contextStack.put(parameter.getKey(), parameter.getValue());
     }
 
     public boolean getSkipStats() {
@@ -225,6 +233,21 @@ public class ExecutionContextImpl implements ExecutionContext {
 
     @Override
     public void destroy() {
+        try {
+            destroyActive();
+        } finally {
+            // clear out the ECFI's reference to this as well, whatever failed before: or this ECI, with its user,
+            // stays on the pooled thread for the next request
+            ecfi.activeContext.remove();
+            ecfi.activeContextMap.remove(Thread.currentThread().threadId());
+
+            MDC.remove("moqui_userId");
+            MDC.remove("moqui_visitorId");
+        }
+
+        if (loggerDirect.isTraceEnabled()) loggerDirect.trace("ExecutionContextImpl destroyed");
+    }
+    private void destroyActive() {
         // if webFacade exists this is the end of a request, so trigger after-request actions
         if (webFacadeImpl != null) webFacadeImpl.runAfterRequestActions();
 
@@ -234,15 +257,12 @@ public class ExecutionContextImpl implements ExecutionContext {
         ecfi.resourceFacade.destroyAllInThread();
         // Drop user state on this object so a leaked ECI cannot carry a login. Do not Shiro-logout
         // (that would invalidate a still-valid HTTP session).
-        userFacade.resetToAnonymous();
-        // clear out the ECFI's reference to this as well
-        ecfi.activeContext.remove();
-        ecfi.activeContextMap.remove(Thread.currentThread().threadId());
-
-        MDC.remove("moqui_userId");
-        MDC.remove("moqui_visitorId");
-
-        if (loggerDirect.isTraceEnabled()) loggerDirect.trace("ExecutionContextImpl destroyed");
+        try {
+            userFacade.resetToAnonymous();
+        } catch (Throwable t) {
+            // e.g. a recycled Jetty request after an async/SSE response
+            loggerDirect.warn("Error resetting user to anonymous in ExecutionContext destroy", t);
+        }
     }
 
     @Override public String toString() { return "ExecutionContext"; }

@@ -15,11 +15,15 @@ package org.moqui.impl.context;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.SerializerProvider;
+import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.ser.std.StdSerializer;
 import groovy.lang.GString;
@@ -48,6 +52,8 @@ import java.sql.*;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -248,14 +254,14 @@ public class ContextJavaUtil {
             }
             WebFacadeImpl wfi = eci.getWebImpl();
             if (wfi != null) {
-                String fullUrl = wfi.getRequestUrl();
+                String fullUrl = maskUrlSecrets(wfi.getRequestUrl());
                 requestUrl = (fullUrl.length() > 255) ? fullUrl.substring(0, 255) : fullUrl;
-                referrerUrl = wfi.getRequest().getHeader("Referer");
+                referrerUrl = maskUrlSecrets(wfi.getRequest().getHeader("Referer"));
             }
         }
         private static final String[] sensitiveNameParts = {"password", "passwd", "secret", "token", "credential",
-                "apikey", "api_key", "authorization", "passcode", "authcode", "securitycode", "verificationcode",
-                "verifycode", "totp", "cvv", "cardnumber", "sql"};
+                "apikey", "api_key", "login_key", "authorization", "passcode", "authcode", "securitycode", "verificationcode",
+                "verifycode", "totp", "cvv", "cvc", "cvn", "cardnumber", "card_number", "security_code", "sql"};
         private static final Set<String> sensitiveExactNames = new HashSet<>(Arrays.asList("code", "pin", "otp"));
         /** Parameter names that may hold credentials or codes, matched ignoring case; these are left out of the hit's parameterString */
         static boolean isSensitiveParameterName(String name) {
@@ -263,6 +269,39 @@ public class ContextJavaUtil {
             if (sensitiveExactNames.contains(lower)) return true;
             for (String part : sensitiveNameParts) if (lower.contains(part)) return true;
             return false;
+        }
+        /** Parameters for a line in the log: no values for sensitive names, long values cut, nothing that starts a new line */
+        public static String parametersForLog(Map<String, Object> parameters) {
+            if (parameters == null || parameters.isEmpty()) return "[]";
+            StringBuilder sb = new StringBuilder("[");
+            for (Map.Entry<String, Object> entry: parameters.entrySet()) {
+                if (sb.length() > 2000) { sb.append(", ..."); break; }
+                if (sb.length() > 1) sb.append(", ");
+                String name = String.valueOf(entry.getKey());
+                Object value = entry.getValue();
+                String valueText;
+                if (isSensitiveParameterName(name)) valueText = "***";
+                // may have sensitive names inside
+                else if (value instanceof Map || value instanceof Collection) valueText = "(" + value.getClass().getSimpleName() + ")";
+                else valueText = String.valueOf(value);
+                sb.append(textForLog(name, 80)).append(":").append(textForLog(valueText, 200));
+            }
+            return sb.append("]").toString();
+        }
+        private static String textForLog(String text, int maxLength) {
+            return (text.length() > maxLength ? text.substring(0, maxLength) + "..." : text).replaceAll("\\p{Cntrl}", "_");
+        }
+        private static final Pattern URL_PARAMETER = Pattern.compile("([?&;])([^=&;#]+)=([^&;#]*)");
+        /** The address with *** for the value of each parameter in its query with a sensitive name */
+        public static String maskUrlSecrets(String url) {
+            if (url == null || url.indexOf('?') < 0) return url;
+            Matcher matcher = URL_PARAMETER.matcher(url);
+            StringBuilder masked = new StringBuilder();
+            while (matcher.find()) {
+                String value = isSensitiveParameterName(matcher.group(2)) ? "***" : matcher.group(3);
+                matcher.appendReplacement(masked, Matcher.quoteReplacement(matcher.group(1) + matcher.group(2) + "=" + value));
+            }
+            return matcher.appendTail(masked).toString();
         }
         EntityValue makeAhiValue(ExecutionContextFactoryImpl ecfi) {
             EntityValueBase ahp = (EntityValueBase) ecfi.entityFacade.makeValue("moqui.server.ArtifactHit");
@@ -601,7 +640,20 @@ public class ContextJavaUtil {
         module.addSerializer(GString.class, new ContextJavaUtil.GStringJsonSerializer());
         module.addSerializer(LiteStringMap.class, new ContextJavaUtil.LiteStringMapJsonSerializer());
         module.addSerializer(ResourceReference.class, new ContextJavaUtil.ResourceReferenceJsonSerializer());
+        module.addDeserializer(Number.class, new ContextJavaUtil.NumberJsonDeserializer());
         jacksonMapper.registerModule(module);
+    }
+    /** True for a number with an exponent far beyond any use, it takes minutes to calculate with or to write out */
+    public static boolean isExtremeNumber(BigDecimal number) { return Math.abs((long) number.scale()) > 1000; }
+    /** The numbers of an untyped JSON object as Jackson reads them (BigDecimal for a decimal), without extreme ones */
+    static class NumberJsonDeserializer extends StdDeserializer<Number> {
+        NumberJsonDeserializer() { super(Number.class); }
+        @Override public Number deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+            if (!parser.hasToken(JsonToken.VALUE_NUMBER_FLOAT) || parser.isNaN()) return parser.getNumberValue();
+            BigDecimal number = parser.getDecimalValue();
+            if (isExtremeNumber(number)) throw context.weirdNumberException(0, Number.class, "exponent too large");
+            return number;
+        }
     }
     static class GStringJsonSerializer extends StdSerializer<GString> {
         GStringJsonSerializer() { super(GString.class); }

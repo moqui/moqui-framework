@@ -149,6 +149,13 @@ class ArtifactExecutionFacadeImpl implements ArtifactExecutionFacade {
         aeiStackCache = new ArrayList<ArtifactExecutionInfo>(this.artifactExecutionInfoStack)
         return aeiStackCache
     }
+    /** True in a web request when no service is running */
+    boolean isDirectWebCall() {
+        if (eci.getWeb() == null) return false
+        for (ArtifactExecutionInfoImpl aeii in artifactExecutionInfoStack)
+            if (ArtifactExecutionInfo.AT_SERVICE == aeii.internalTypeEnum) return false
+        return true
+    }
     String getStackNameString() {
         StringBuilder sb = new StringBuilder()
         Iterator i = this.artifactExecutionInfoStack.iterator()
@@ -385,6 +392,9 @@ class ArtifactExecutionFacadeImpl implements ArtifactExecutionFacade {
         if (denyAacv != null) {
             // record that this was an explicit deny (for push or exception in case something catches and handles it)
             aeii.copyAacvInfo(denyAacv, userId, false)
+            // the record itself can say allow or always, with a deny from its authzServiceName: without this the next
+            //     artifact inherits the always of the record
+            aeii.authorizedAuthzType = ArtifactExecutionInfo.AUTHZT_DENY
 
             if (!requiresAuthz || this.authzDisabled) {
                 // if no authz required, just return true even though it was a failure

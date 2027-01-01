@@ -17,6 +17,8 @@ import groovy.transform.CompileStatic
 import org.moqui.context.ExecutionContextFactory
 import org.moqui.context.NotificationMessage
 import org.moqui.context.NotificationMessageListener
+import org.moqui.impl.context.ExecutionContextFactoryImpl
+import org.moqui.impl.context.ExecutionContextImpl
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
@@ -69,10 +71,15 @@ class NotificationWebSocketListener implements NotificationMessageListener {
     @Override
     void onMessage(NotificationMessage nm) {
         String messageWrapperJson = nm.getWrappedMessageJson()
+        ExecutionContextImpl eci = ((ExecutionContextFactoryImpl) ecf).getEci()
         for (String userId in nm.getNotifyUserIds()) {
             ConcurrentHashMap<String, NotificationEndpoint> registeredEndPoints = endpointsByUser.get(userId)
             if (registeredEndPoints == null) continue
             for (NotificationEndpoint endpoint in registeredEndPoints.values()) {
+                if (!endpoint.isUserActive(eci)) {
+                    endpoint.closeInactive()
+                    continue
+                }
                 if (endpoint.session != null && endpoint.session.isOpen() &&
                         (endpoint.subscribedTopics.contains("ALL") || endpoint.subscribedTopics.contains(nm.topic))) {
                     endpoint.session.asyncRemote.sendText(messageWrapperJson)

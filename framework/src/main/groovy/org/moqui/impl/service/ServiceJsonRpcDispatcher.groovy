@@ -47,6 +47,12 @@ public class ServiceJsonRpcDispatcher {
         Map callMap = eci.web.getRequestParameters()
         if (callMap._requestBodyJsonList) {
             List callList = (List) callMap._requestBodyJsonList
+            // without a login one request is one call: a batch would pass the request limits of the proxy
+            if (!eci.user.username) {
+                eci.getWeb().sendJsonResponse([jsonrpc:"2.0", id:null,
+                        error:[code:INVALID_REQUEST, message:"A batch needs a login"]])
+                return
+            }
             if (callList.size() > 50) {
                 eci.getWeb().sendJsonResponse([jsonrpc:"2.0", id:null,
                         error:[code:INVALID_REQUEST, message:"Batch too large, maximum 50 calls"]])
@@ -96,6 +102,8 @@ public class ServiceJsonRpcDispatcher {
 
         Map result = null
         if (errorMessage == null) {
+            // a service that turns the permission check off must not do so for the next calls of a batch
+            boolean authzDisabled = eci.artifactExecutionFacade.getAuthzDisabled()
             try {
                 result = eci.service.sync().name(sd.serviceName).parameters((Map) paramsObj).call()
                 if (eci.getMessage().hasError()) {
@@ -114,6 +122,8 @@ public class ServiceJsonRpcDispatcher {
                 errorMessage = e.getMessage()
                 // could use whatever code here as long as it is not -32768 to -32000, this was chosen somewhat arbitrarily
                 errorCode = HttpServletResponse.SC_INTERNAL_SERVER_ERROR
+            } finally {
+                if (!authzDisabled) eci.artifactExecutionFacade.enableAuthz()
             }
         }
 

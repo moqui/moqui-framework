@@ -82,12 +82,21 @@ along with this software (see the LICENSE.md file). If not, see
                 // TODO FUTURE: support renderMode == 'html' with inline content instead of attached
 
                 Map attachmentInfo = null
+                boolean screenRendered = false
 
                 String extension = renderMode == "xsl-fo" ? "pdf" : renderMode
                 String lastPath = screenPath.substring(screenPath.lastIndexOf("/")+1)
                 String filename = lastPath + "-" + ec.l10n.format(ec.user.nowTimestamp, "yyyy-MM-dd-HH-mm") + "." + extension
 
-                emailSubject = ec.resource.expand(screenScheduled.emailSubject, null)
+                if (screenScheduled.userId) {
+                    // scheduled for a user (see ScreenForm.processFormSavedFind), the subject has the description the user
+                    //     entered for the saved find and may be edited by the user, so do not expand it, just replace the
+                    //     date that is added after it
+                    emailSubject = screenScheduled.emailSubject?.replace('${ec.l10n.format(ec.user.nowTimestamp, null)}',
+                            ec.l10n.format(ec.user.nowTimestamp, null))
+                } else {
+                    emailSubject = ec.resource.expand(screenScheduled.emailSubject, null)
+                }
                 if (!emailSubject) emailSubject = "Scheduled Report ${lastPath} ${ec.l10n.format(ec.user.nowTimestamp, null)}"
 
                 bodyParameters = [pageNoLimit:'true', emailSubject:emailSubject, title:emailSubject, screenPath:screenPath, webHostName:webHostName]
@@ -100,8 +109,24 @@ along with this software (see the LICENSE.md file). If not, see
                     bodyParameters.putAll(flfParameters)
                 }
 
-                // login user before rendering screen, render as user
-                if (userAccount != null) ec.user.internalLoginUser(userAccount.username, false)
+                // login user before rendering screen, render as user; the user must be authorized for the screen, so while
+                //     rendering don't let it inherit authorization from this service (authenticate=anonymous-all), and enable
+                //     authz which is disabled when running async or from a ServiceJob
+                boolean authzWasDisabled = ec.artifactExecution.disableAuthz()
+                if (!authzWasDisabled) ec.artifactExecution.enableAuthz()
+                def serviceAei = ec.artifactExecution.peek()
+                boolean serviceInheritable = serviceAei.internalAuthorizationInheritable
+                boolean userReady = true
+                if (screenScheduled.userId) {
+                    userReady = userAccount != null && ec.user.internalLoginUser(userAccount.username, false)
+                    serviceAei.internalAuthorizationInheritable = false
+                    ec.artifactExecution.enableAuthz()
+                    if (!userReady) {
+                        ec.logger.warn("Could not login user ${screenScheduled.userId}, not rendering ScreenScheduled ${screenScheduledId}")
+                        ec.message.clearErrors()
+                    }
+                }
+                try { if (userReady) {
 
                 def screenRender = ec.screen.makeRender().webappName(webappName).rootScreenFromHost(webHostName ?: 'localhost')
                         .screenPath(screenPath).renderMode(renderMode)
@@ -141,10 +166,18 @@ along with this software (see the LICENSE.md file). If not, see
                     String mimeType = ec.screen.getMimeTypeByMode(renderMode)
                     attachmentInfo = [fileName:filename, contentType:mimeType, contentBytes:baos.toByteArray()]
                 }
+                screenRendered = true
+
+                } } catch (org.moqui.context.ArtifactAuthorizationException e) {
+                    ec.logger.warn("User ${screenScheduled.userId} is not authorized for ${screenPath}, not sending or saving ScreenScheduled ${screenScheduledId}: ${e.message}")
+                } finally {
+                    serviceAei.internalAuthorizationInheritable = serviceInheritable
+                    if (authzWasDisabled) ec.artifactExecution.disableAuthz()
+                }
             ]]></script>
 
             <!-- if noResultsAbort == 'Y' don't write file or send email -->
-            <if condition="screenScheduled.noResultsAbort != 'Y' || !ec.context.getSharedMap().get('_formListRendered') || ec.context.getSharedMap().get('_formListResultCount')"><then>
+            <if condition="screenRendered &amp;&amp; (screenScheduled.noResultsAbort != 'Y' || !ec.context.getSharedMap().get('_formListRendered') || ec.context.getSharedMap().get('_formListResultCount'))"><then>
                 <!-- send email -->
                 <if condition="emailTemplate != null">
                     <set field="toAddressSet" from="new HashSet()"/>
@@ -204,7 +237,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </script>
                 </if>
             </then><else>
-                <log level="warn" message="Not saving or sending email for ScheduledScreen ${screenScheduledId}: noResultsAbort ${screenScheduled.noResultsAbort} _formListRendered ${ec.context.getSharedMap().get('_formListRendered')} _formListResultCount ${ec.context.getSharedMap().get('_formListResultCount')}"/>
+                <log level="warn" message="Not saving or sending email for ScheduledScreen ${screenScheduledId}: rendered ${screenRendered} noResultsAbort ${screenScheduled.noResultsAbort} _formListRendered ${ec.context.getSharedMap().get('_formListRendered')} _formListResultCount ${ec.context.getSharedMap().get('_formListResultCount')}"/>
             </else></if>
 
             <!-- save lastRunTime -->

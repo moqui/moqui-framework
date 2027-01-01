@@ -16,6 +16,8 @@ package org.moqui.impl.service;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.safety.Safelist;
+import org.moqui.entity.EntityList;
+import org.moqui.entity.EntityValue;
 import org.moqui.impl.context.ContextJavaUtil;
 import org.moqui.util.MClassLoader;
 import org.moqui.impl.context.ExecutionContextImpl;
@@ -139,6 +141,20 @@ public class ParameterInfo {
         } else {
             validationNodeList = null;
         }
+    }
+
+    /** For parameters with type EntityValue or EntityList, or a collection of EntityValue, are the values that type? Always true for other types */
+    boolean isEntityTypeMatch(Object parameterValue) {
+        if (isEntityValueType(type)) return parameterValue instanceof EntityValue;
+        if ("EntityList".equals(type) || "org.moqui.entity.EntityList".equals(type)) return parameterValue instanceof EntityList;
+        if (parameterValue instanceof Collection && childParameterInfoArray != null && childParameterInfoArray.length == 1 &&
+                isEntityValueType(childParameterInfoArray[0].type)) {
+            for (Object entry : (Collection<?>) parameterValue) if (!(entry instanceof EntityValue)) return false;
+        }
+        return true;
+    }
+    private static boolean isEntityValueType(String type) {
+        return "EntityValue".equals(type) || "org.moqui.entity.EntityValue".equals(type);
     }
 
     /** Currently used only in ServiceDefinition.checkParameterMap() */

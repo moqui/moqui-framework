@@ -109,6 +109,10 @@ class GroovyShellEndpoint extends MoquiAbstractEndpoint {
                 registerEci()
                 eci.artifactExecutionFacade.disableAuthz()
                 try {
+                    if (!isUserActive(eci) || !eci.userFacade.hasPermission("GROOVY_SHELL_WEB")) {
+                        closeInactive()
+                        return
+                    }
                     Object result = groovyShell.evaluate(message)
                     checkSend(result.toString() + System.lineSeparator())
                 } catch (Throwable t) {
