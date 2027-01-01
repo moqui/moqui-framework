@@ -618,7 +618,7 @@ public final class LlmGateway {
         if (!query.isEmpty()) args.put("query", query);
         if (RequestTool.mutates(ec, args))
             return readRefusal(403, "That path changes data, so it cannot be read this way");
-        Object result = tool.execute(args, ec);
+        Object result = LlmAgentLoop.executeTool(tool, args, ec);
         if (result instanceof Map) {
             @SuppressWarnings("unchecked")
             Map<String, Object> m = (Map<String, Object>) result;

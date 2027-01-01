@@ -581,6 +581,48 @@ ${pad}
         ec.artifactExecution.disableAuthz()
     }
 
+    def "a service called by a tool is a call of the user, also when the conversation runs in a service"() {
+        given:
+        def aefi = ec.artifactExecution
+        def outer = new org.moqui.impl.context.ArtifactExecutionInfoImpl("org.moqui.impl.LlmServices.chat#Conversation",
+                org.moqui.context.ArtifactExecutionInfo.AT_SERVICE, org.moqui.context.ArtifactExecutionInfo.AUTHZA_ALL, null)
+        boolean directInTool = false, directInNested = true
+        LlmTool nested = [getName: { "nested" }, execute: { Map a, ExecutionContext c -> c.artifactExecution.isDirectWebCall() }] as LlmTool
+        LlmTool recorder = [getName: { "recorder" }, execute: { Map a, ExecutionContext c ->
+            directInTool = c.artifactExecution.isDirectWebCall()
+            def service = new org.moqui.impl.context.ArtifactExecutionInfoImpl("org.moqui.impl.BasicServices.echo#Data",
+                    org.moqui.context.ArtifactExecutionInfo.AT_SERVICE, org.moqui.context.ArtifactExecutionInfo.AUTHZA_VIEW, null)
+            c.artifactExecution.push(service, false)
+            try {
+                directInNested = c.artifactExecution.isDirectWebCall()
+                return org.moqui.impl.llm.LlmAgentLoop.executeTool(nested, [:], c)
+            } finally { c.artifactExecution.pop(service) }
+        }] as LlmTool
+
+        when:
+        aefi.push(outer, false)
+        boolean directBefore = aefi.isDirectWebCall()
+        Object nestedResult = org.moqui.impl.llm.LlmAgentLoop.executeTool(recorder, [:], ec)
+        Map runResult = org.moqui.impl.llm.LlmAgentLoop.executeTool(new org.moqui.impl.llm.tools.RunServiceTool(),
+                [serviceName: "org.moqui.impl.BasicServices.find#Enumeration", parameters: [enumTypeId: "LlmSkillRisk"]], ec) as Map
+        boolean directAfter = aefi.isDirectWebCall()
+
+        then: 'the services around the conversation do not count, one started by the tool does'
+        !directBefore
+        directInTool
+        !directInNested
+        nestedResult == true
+        !directAfter
+
+        and: 'a tool calls a service as before'
+        runResult.ok == true
+        runResult.result
+
+        cleanup:
+        aefi.pop(outer)
+        ec.message.clearAll()
+    }
+
     def "enter_sim returns a terminated result when the sim overlay is poisoned, and nothing reaches production"() {
         given:
         String simId = "TERM" + System.currentTimeMillis()

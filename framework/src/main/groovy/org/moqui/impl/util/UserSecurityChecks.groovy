@@ -6,7 +6,6 @@ package org.moqui.impl.util
 
 import groovy.transform.CompileStatic
 import org.moqui.context.ArtifactAuthorizationException
-import org.moqui.context.ArtifactExecutionInfo
 import org.moqui.context.ExecutionContext
 import org.moqui.entity.EntityValue
 import org.moqui.impl.context.ExecutionContextImpl
@@ -147,14 +146,12 @@ class UserSecurityChecks {
                 "User is not authorized to grant permission ${userPermissionId}")
     }
 
-    /** Is the current service called for a web request directly (from a screen, REST, etc) and not by another service? */
+    /** Is the current service called for a web request directly (from a screen, REST, etc), or by an LLM tool, and not by another service? */
     static boolean isDirectCall(ExecutionContext ec) {
         ExecutionContextImpl eci = (ExecutionContextImpl) ec
-        if (ec.web == null || eci.artifactExecutionFacade.authzDisabled) return false
-        int serviceCount = 0
-        for (ArtifactExecutionInfo aei in eci.artifactExecutionFacade.getStackArray())
-            if (aei.typeEnum == ArtifactExecutionInfo.AT_SERVICE) serviceCount++
-        return serviceCount <= 1
+        if (eci.artifactExecutionFacade.authzDisabled) return false
+        int serviceCount = eci.artifactExecutionFacade.getUserServiceCount()
+        return serviceCount == 0 || serviceCount == 1
     }
     /** Is the current service call limited to the user's own account? */
     static boolean isOwnAccountOnly(ExecutionContext ec) {

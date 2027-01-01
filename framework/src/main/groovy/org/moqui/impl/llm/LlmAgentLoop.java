@@ -17,6 +17,8 @@ import org.moqui.context.ArtifactAuthorizationException;
 import org.moqui.context.ArtifactTarpitException;
 import org.moqui.context.TransactionFacade;
 import org.moqui.entity.EntityValue;
+import org.moqui.context.ExecutionContext;
+import org.moqui.impl.context.ArtifactExecutionFacadeImpl;
 import org.moqui.impl.context.ExecutionContextImpl;
 import org.moqui.impl.llm.tools.WriteUiTool;
 import org.moqui.llm.LlmException;
@@ -472,7 +474,7 @@ final class LlmAgentLoop {
             // the current transaction only setRollbackOnly, which then blocks saving the tool result.
             if (tf != null && tf.isTransactionInPlace()) suspended = tf.suspend();
             try {
-                return LlmConversationImpl.withCallerAuthz(client.ec, () -> tool.execute(args, client.ec));
+                return LlmConversationImpl.withCallerAuthz(client.ec, () -> executeTool(tool, args, client.ec));
             } catch (Throwable t) {
                 failed = true;
                 return errorMap(t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName());
@@ -489,6 +491,15 @@ final class LlmAgentLoop {
             if (prev != null) CURRENT_CLIENT.set(prev);
             else CURRENT_CLIENT.remove();
         }
+    }
+
+    /** Run a tool as a call of the user: a service it calls is a direct call, also when the conversation runs in a service. */
+    static Object executeTool(LlmTool tool, Map<String, Object> args, ExecutionContext ec) {
+        if (!(ec instanceof ExecutionContextImpl)) return tool.execute(args, ec);
+        ArtifactExecutionFacadeImpl aefi = ((ExecutionContextImpl) ec).artifactExecutionFacade;
+        int previousSize = aefi.beginToolCall();
+        try { return tool.execute(args, ec); }
+        finally { aefi.endToolCall(previousSize); }
     }
 
     /** Close a transaction the tool left open. A failure rolls it back. A success commits it. */

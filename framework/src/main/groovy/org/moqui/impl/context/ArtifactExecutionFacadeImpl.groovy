@@ -44,6 +44,8 @@ class ArtifactExecutionFacadeImpl implements ArtifactExecutionFacade {
 
     protected ExecutionContextImpl eci
     private ArrayDeque<ArtifactExecutionInfoImpl> artifactExecutionInfoStack = new ArrayDeque<ArtifactExecutionInfoImpl>(10)
+    /** Size of the stack when the current LLM tool call began, -1 when not in one */
+    private int toolCallStackSize = -1
     private ArrayList<ArtifactExecutionInfoImpl> artifactExecutionInfoHistory = new ArrayList<ArtifactExecutionInfoImpl>(50)
     private ArrayList<ArtifactExecutionInfo> aeiStackCache = (ArrayList<ArtifactExecutionInfo>) null
 
@@ -149,13 +151,30 @@ class ArtifactExecutionFacadeImpl implements ArtifactExecutionFacade {
         aeiStackCache = new ArrayList<ArtifactExecutionInfo>(this.artifactExecutionInfoStack)
         return aeiStackCache
     }
-    /** True in a web request when no service is running */
-    boolean isDirectWebCall() {
-        if (eci.getWeb() == null) return false
-        for (ArtifactExecutionInfoImpl aeii in artifactExecutionInfoStack)
-            if (ArtifactExecutionInfo.AT_SERVICE == aeii.internalTypeEnum) return false
-        return true
+    /** True when no service is running in a web request, or in a tool called by an LLM */
+    boolean isDirectWebCall() { return getUserServiceCount() == 0 }
+    /** The number of services running in a web request, or -1 if this is not in one. What a tool called by an LLM does is
+     * done for the user, wherever the conversation runs: then only the services started by the tool are counted. */
+    int getUserServiceCount() {
+        boolean inToolCall = toolCallStackSize >= 0
+        if (!inToolCall && eci.getWeb() == null) return -1
+        int remaining = inToolCall ? artifactExecutionInfoStack.size() - toolCallStackSize : artifactExecutionInfoStack.size()
+        int serviceCount = 0
+        // the most recent is first
+        for (ArtifactExecutionInfoImpl aeii in artifactExecutionInfoStack) {
+            if (remaining <= 0) break
+            remaining--
+            if (ArtifactExecutionInfo.AT_SERVICE == aeii.internalTypeEnum) serviceCount++
+        }
+        return serviceCount
     }
+    /** Call before running a tool for an LLM, and endToolCall() in a finally block with the value returned (a tool may run an LLM) */
+    int beginToolCall() {
+        int previousSize = toolCallStackSize
+        toolCallStackSize = artifactExecutionInfoStack.size()
+        return previousSize
+    }
+    void endToolCall(int previousSize) { toolCallStackSize = previousSize }
     String getStackNameString() {
         StringBuilder sb = new StringBuilder()
         Iterator i = this.artifactExecutionInfoStack.iterator()
