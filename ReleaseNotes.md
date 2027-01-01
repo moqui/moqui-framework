@@ -16,6 +16,8 @@ and clarifies security details that have been more scattered and less formal.
 
 - Library updates in `framework/build.gradle` (that file is the full list). Notable:
   - Groovy 5.0.3 to 5.1.1
+    (the compiler needs more memory, so the main `build.gradle` sets the max heap of its worker process to 2g for the framework
+    and all components; this fixes `compileGroovy` failing with "Java heap space")
   - Apache Shiro 2.0.6 to 2.2.1 (still 2.x, not 3). Fixes session
     fixation (CVE-2026-43827) and missing Secure cookie flag (CVE-2026-43828).
     Moqui already rotates the HTTP session in `loginUser` (`makeNewSession`);
