@@ -194,7 +194,8 @@ public class WebUtilities {
                 case '\n': newValue.replace(i, i + 1, "\\n"); i += 1; break;
                 case '\r': newValue.replace(i, i + 1, "\\r"); i += 1; break;
                 case 0x5: newValue.replace(i, i + 1, "..."); i += 2; break;
-                case 0x12: newValue.replace(i, i + 1, "&apos;"); i += 5; break;
+                // not &apos; as in an attribute that is read back as an apostrophe, which ends the string
+                case 0x12: newValue.replace(i, i + 1, "\\'"); i += 1; break;
                 case 0x13: newValue.replace(i, i + 1, "&quot;"); i += 5; break;
                 case 0x14: newValue.replace(i, i + 1, "&quot;"); i += 5; break;
                 case 0x16: newValue.replace(i, i + 1, "-"); break;

@@ -250,6 +250,11 @@ Framework and Tools:
   labels with HTML markup or entities are shown as they are written. An application with its own form macros should do the same.
 - `WebUtilities.encodeHtmlJsSafe()` also escapes a backslash, so text with one reads back the same in a form. It is for text, not for
   JavaScript code.
+- Labels from a transition (drop-down options, dynamic display, autocomplete, trees) are text in the browser, in all render
+  modes. HTML markup or entities in a `label` are shown as they are written.
+- `editable.@encode` is now `true` by default: the text, and the response of its transition, are shown as text. Set it to `false` only
+  for text that is HTML from a trusted source.
+- The default `securityLevel` of `m-mermaid` is `strict`. For click events or HTML in a diagram set it with the `config` attribute.
 - The names `ec`, `sri`, `context`, `Static` and `null` are not set in the context from request parameters.
 - The location of `render-mode.text` needs a scheme, like `component://` or `dbresource://`. A plain file path or `file:` is not rendered.
 - When a screen or template has an error the page has no details (`[Template Error]`), see the log for them.
