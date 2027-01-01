@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
 
@@ -194,7 +195,7 @@ public class ExecutionContextImpl implements ExecutionContext {
         // now that we have the webFacade in place we can do init UserFacade
         userFacade.initFromHttpRequest(request, response);
         // for convenience (and more consistent code in screen actions, services, etc) add all requestParameters to the context
-        contextStack.putAll(webFacadeImpl.getRequestParameters());
+        putRequestParameters(webFacadeImpl.getRequestParameters());
         // this is the beginning of a request, so trigger before-request actions
         wfi.runBeforeRequestActions();
 
@@ -216,13 +217,21 @@ public class ExecutionContextImpl implements ExecutionContext {
         // Nested RequestTool uses WebFacadeStub; do not leave a previous WebFacadeImpl visible via getWebImpl().
         webFacadeImpl = (wf instanceof WebFacadeImpl) ? (WebFacadeImpl) wf : null;
         java.util.Map<String, Object> parms = wf.getRequestParameters();
-        if (parms != null) contextStack.putAll(parms);
+        if (parms != null) putRequestParameters(parms);
     }
 
     /** Drop the current WebFacade (used by RequestTool when there was no previous facade). */
     public void clearWebFacade() {
         webFacade = null;
         webFacadeImpl = null;
+    }
+
+    /** Names of the framework that screens, actions and templates count on: a request value never takes their place. A
+     * template goes on after a line that fails, so a broken name there lets other request values through. */
+    private static final Set<String> FRAMEWORK_NAMES = Set.of("ec", "sri", "context", "Static", "null");
+    private void putRequestParameters(Map<String, Object> requestParameters) {
+        for (Map.Entry<String, Object> parameter : requestParameters.entrySet())
+            if (!FRAMEWORK_NAMES.contains(parameter.getKey())) contextStack.put(parameter.getKey(), parameter.getValue());
     }
 
     public boolean getSkipStats() {

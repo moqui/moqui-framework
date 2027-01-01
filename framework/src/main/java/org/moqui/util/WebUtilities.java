@@ -177,13 +177,15 @@ public class WebUtilities {
         }
     }
 
-    /** Sort of like JSON but output in JS syntax for HTML attributes like in a Vue Template */
+    /** Encode text for a quoted JavaScript string in an HTML attribute, such as a Vue bound attribute. For text only, not for
+     * JavaScript code like a validation expression: a backslash in the text is escaped too, so it reads back as it was. */
     public static String encodeHtmlJsSafe(CharSequence original) {
         if (original == null) return "";
         StringBuilder newValue = new StringBuilder(original);
         for (int i = 0; i < newValue.length(); i++) {
             char curChar = newValue.charAt(i);
             switch (curChar) {
+                case '\\': newValue.replace(i, i + 1, "\\\\"); i += 1; break;
                 case '\'': newValue.replace(i, i + 1, "\\'"); i += 1; break;
                 case '"': newValue.replace(i, i + 1, "&quot;"); i += 5; break;
                 case '&': newValue.replace(i, i + 1, "&amp;"); i += 4; break;
@@ -203,6 +205,7 @@ public class WebUtilities {
         return newValue.toString();
     }
 
+    /** Sort of like JSON but output in JS syntax for HTML attributes like in a Vue Template */
     public static String encodeHtmlJsSafeObject(Object value) {
         if (value == null) {
             return "null";

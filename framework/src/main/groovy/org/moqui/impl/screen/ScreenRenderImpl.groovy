@@ -888,7 +888,8 @@ class ScreenRenderImpl implements ScreenRender {
                     }
                 }
 
-                String filename = ec.context.saveFilename as String
+                // may be a request parameter, replace characters that are not valid in a file name or would end the quoted header value
+                String filename = (ec.context.saveFilename as String)?.replaceAll('[\\\\/:*?"<>|;\\p{Cntrl}]', '_')
                 if (filename) {
                     String utfFilename = StringUtilities.encodeAsciiFilename(filename)
                     response.setHeader("Content-Disposition", "attachment; filename=\"${filename}\"; filename*=utf-8''${utfFilename}")
@@ -1199,7 +1200,7 @@ class ScreenRenderImpl implements ScreenRender {
         } catch (Throwable t) {
             logger.error("Error rendering screen [${screenDef.location}]", t)
             // HTML encode by default, not ideal for non-html/xml/etc output but important for XSS protection
-            return WebUtilities.encodeHtml("Error rendering screen [${screenDef.location}]: ${t.toString()}".toString())
+            return WebUtilities.encodeHtml("Error rendering screen [${screenDef.location}]".toString())
         } finally {
             screenPathIndex--
         }
@@ -1317,7 +1318,7 @@ class ScreenRenderImpl implements ScreenRender {
         } catch (Throwable t) {
             logger.error("Error rendering screen [${location}]", t)
             // HTML encode by default, not ideal for non-html/xml/etc output but important for XSS protection
-            return WebUtilities.encodeHtml("Error rendering screen [${location}]: ${t.toString()}".toString())
+            return WebUtilities.encodeHtml("Error rendering screen [${location}]".toString())
         } finally {
             overrideActiveScreenDef = oldOverrideActiveScreenDef
             if (!shareScope) cs.pop()
@@ -1344,7 +1345,8 @@ class ScreenRenderImpl implements ScreenRender {
             logger.warn("Not rendering text in screen [${getActiveScreenDef().location}], location was empty")
             return ""
         }
-        if (!isLocalLocation(location)) {
+        // text comes from a location with a scheme (component://, dbresource://, etc), never from a plain file path or file: URL
+        if (!isLocalLocation(location) || !location.matches("(?i)(?!file:)[a-z][a-z0-9+.-]+://.*")) {
             logger.error("Not rendering text in screen [${getActiveScreenDef().location}], location [${location}] is not a resource of this server")
             return ""
         }

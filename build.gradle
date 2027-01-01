@@ -34,6 +34,11 @@ allprojects {
     tasks.withType(JavaForkOptions) {
         jvmArgs '-Djava.awt.headless=true'
     }
+    // Gradle runs the Groovy compiler in a worker process with a 512m max heap whatever the memory of the machine (org.gradle.jvmargs
+    // is only for the Gradle daemon). Groovy 5.0.4 and later need more than that for the framework: about 700m live, over 900m at peak.
+    tasks.withType(GroovyCompile).configureEach {
+        groovyOptions.forkOptions.memoryMaximumSize = '2g'
+    }
     repositories {
         mavenCentral()
     }

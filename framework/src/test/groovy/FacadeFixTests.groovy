@@ -87,6 +87,18 @@ class FacadeFixTests extends Specification {
         ec.resource.getContentType('main.mjs') == 'application/javascript'
     }
 
+    def "text reads back the same from a quoted string in a Vue attribute"() {
+        expect:
+        org.moqui.util.WebUtilities.encodeHtmlJsSafe(text) == encoded
+
+        where:
+        text             | encoded
+        'Plain text'     | 'Plain text'
+        'C:\\temp\\new'   | 'C:\\\\temp\\\\new'
+        "O'Neil & Co"    | "O\\'Neil &amp; Co"
+        'one\ntwo'       | 'one\\ntwo'
+    }
+
     def "ordinary file and directory names are plain path elements"() {
         expect:
         WebUtilities.isPlainPathElement(name)
