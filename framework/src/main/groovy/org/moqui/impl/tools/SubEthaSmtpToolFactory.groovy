@@ -142,8 +142,8 @@ class SubEthaSmtpToolFactory implements ToolFactory<SMTPServer> {
         void login(String username, String password, MessageContext messageContext) throws LoginFailedException {
             EntityValue emailServer = ecf.entity.find("moqui.basic.email.EmailServer").condition("emailServerId", EMAIL_SERVER_ID)
                     .useCache(true).disableAuthz().one()
-            if (emailServer.mailUsername == username) {
-                if (emailServer.mailPassword != password) throw new LoginFailedException("Password incorrect for email root user")
+            if (emailServer?.mailUsername && emailServer.mailUsername == username) {
+                if (!emailServer.mailPassword || emailServer.mailPassword != password) throw new LoginFailedException("Password incorrect for email root user")
             } else {
                 if (!MoquiShiroRealm.checkCredentials(username, password, ecf))
                     throw new LoginFailedException(ecf.resource.expand('Username ${username} and/or password incorrect','',[username:username]))

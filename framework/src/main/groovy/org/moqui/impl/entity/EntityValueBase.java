@@ -1101,6 +1101,15 @@ public abstract class EntityValueBase implements EntityValue {
         }
     }
 
+    /** Write a Map like from getPlainValueMap(), for example with some of the values removed */
+    public static int writePlainMapXmlText(Writer pw, String prefix, EntityDefinition ed, Map<String, Object> plainMap) {
+        try {
+            return plainMapXmlWriter(pw, prefix, ed.getShortOrFullEntityName(), plainMap, 1);
+        } catch (Exception e) {
+            throw new EntityException("Error writing XML text for entity " + ed.getFullEntityName(), e);
+        }
+    }
+
     @Override
     public int writeXmlTextMaster(Writer pw, String prefix, String masterName) {
         Map<String, Object> plainMap = getMasterValueMap(masterName);

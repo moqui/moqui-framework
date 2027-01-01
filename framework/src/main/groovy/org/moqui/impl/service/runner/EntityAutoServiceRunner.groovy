@@ -182,6 +182,27 @@ class EntityAutoServiceRunner implements ServiceRunner {
         }
     }
 
+    /** Copy of a record, like from EntityValue.getPlainValueMap(), without nested records that checkNestedEntities() refuses */
+    static Map<String, Object> removeRestrictedNested(EntityFacadeImpl efi, EntityDefinition ed, Map<String, Object> record, boolean checkAccount) {
+        Map<String, Object> copy = new LinkedHashMap<>()
+        for (Map.Entry<String, Object> entry in record.entrySet()) {
+            Object value = entry.getValue()
+            EntityDefinition subEd = getNestedEntity(efi, ed, entry.getKey(), value)
+            if (subEd == null) { copy.put(entry.getKey(), value); continue }
+            String subEntityName = subEd.getFullEntityName()
+            if (WebUtilities.isRestrictedGenericEntity(subEntityName) || (checkAccount && WebUtilities.isUserAccountEntity(subEntityName))) continue
+            if (value instanceof List) {
+                List<Object> subList = new ArrayList<>()
+                for (Object sub in (List) value)
+                    subList.add(isNestedRecord(sub) ? removeRestrictedNested(efi, subEd, (Map<String, Object>) sub, checkAccount) : sub)
+                copy.put(entry.getKey(), subList)
+            } else {
+                copy.put(entry.getKey(), isNestedRecord(value) ? removeRestrictedNested(efi, subEd, (Map<String, Object>) value, checkAccount) : value)
+            }
+        }
+        return copy
+    }
+
     protected static void checkFromDate(EntityDefinition ed, Map<String, Object> parameters,
                               Map<String, Object> result, ExecutionContextFactoryImpl ecfi) {
         List<String> pkFieldNames = ed.getPkFieldNames()

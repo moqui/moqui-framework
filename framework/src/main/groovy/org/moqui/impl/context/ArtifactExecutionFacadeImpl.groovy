@@ -392,6 +392,9 @@ class ArtifactExecutionFacadeImpl implements ArtifactExecutionFacade {
         if (denyAacv != null) {
             // record that this was an explicit deny (for push or exception in case something catches and handles it)
             aeii.copyAacvInfo(denyAacv, userId, false)
+            // the record itself can say allow or always, with a deny from its authzServiceName: without this the next
+            //     artifact inherits the always of the record
+            aeii.authorizedAuthzType = ArtifactExecutionInfo.AUTHZT_DENY
 
             if (!requiresAuthz || this.authzDisabled) {
                 // if no authz required, just return true even though it was a failure

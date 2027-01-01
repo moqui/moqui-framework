@@ -133,7 +133,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="increment" noun="UserAccountFailedLogins" authenticate="anonymous-all" allow-remote="false">
         <in-parameters><parameter name="userId" required="true"/></in-parameters>
         <actions>
-            <entity-find-one entity-name="moqui.security.UserAccount" value-field="userAccount"/>
+            <entity-find-one entity-name="moqui.security.UserAccount" value-field="userAccount" for-update="true"/>
             <set field="userAccount.successiveFailedLogins"
                  from="userAccount.successiveFailedLogins ? userAccount.successiveFailedLogins + 1 : 1"/>
             <set field="maxFailures" from="(ec.ecfi.confXmlRoot.first('user-facade').first('login').attribute('max-failures') ?: 3) as Integer"/>
@@ -229,41 +229,37 @@ along with this software (see the LICENSE.md file). If not, see
                     <if condition="!oldPassword">
                         <return message="Please enter current password" public="true" type="danger"/></if>
 
-                    <script>
-                        def token = new org.apache.shiro.authc.UsernamePasswordToken((String) userAccount.username, (String) oldPassword)
-                        def saltSrc = userAccount.passwordSalt ? new org.apache.shiro.lang.util.SimpleByteSource((String) userAccount.passwordSalt) : null
-                        def info = saltSrc != null ?
-                                new org.apache.shiro.authc.SimpleAuthenticationInfo(userAccount.username, userAccount.currentPassword, saltSrc, "moquiRealm") :
-                                new org.apache.shiro.authc.SimpleAuthenticationInfo(userAccount.username, userAccount.currentPassword, "moquiRealm")
-                    </script>
-                    <if condition="!userAccount.currentPassword || !ec.ecfi.getCredentialsMatcher(userAccount.passwordHashType, 'Y'.equals(userAccount.passwordBase64)).doCredentialsMatch(token, info)">
-                        <if condition="userAccount.resetPassword"><then>
-                            <!-- try the resetPassword; honour password.@email-expire-hours; missing set date is expired -->
-                            <set field="resetStillValid" from="false" type="Boolean"/>
-                            <if condition="userAccount.resetPasswordSetDate">
-                                <set field="expireHours" from="ec.ecfi.confXmlRoot.first('user-facade').first('password').attribute('email-expire-hours')" default-value="48" type="Integer"/>
-                                <set field="resetExpireAt" from="new java.sql.Timestamp(userAccount.resetPasswordSetDate.time + (expireHours * 3600000L))"/>
-                                <if condition="!ec.user.nowTimestamp.after(resetExpireAt)"><set field="resetStillValid" from="true" type="Boolean"/></if>
-                            </if>
-                            <script>
-                                if (resetStillValid) {
-                                    def resetSaltSrc = userAccount.passwordSalt ? new org.apache.shiro.lang.util.SimpleByteSource((String) userAccount.passwordSalt) : null
-                                    info = resetSaltSrc != null ?
-                                            new org.apache.shiro.authc.SimpleAuthenticationInfo(userAccount.username, userAccount.resetPassword, resetSaltSrc, "moquiRealm") :
-                                            new org.apache.shiro.authc.SimpleAuthenticationInfo(userAccount.username, userAccount.resetPassword, "moquiRealm")
-                                }
-                            </script>
-                            <if condition="!resetStillValid || !ec.ecfi.getCredentialsMatcher(userAccount.passwordHashType, 'Y'.equals(userAccount.passwordBase64)).doCredentialsMatch(token, info)">
-                                <service-call name="org.moqui.impl.UserServices.increment#UserAccountFailedLogins"
-                                        in-map="[userId:userId]" transaction="force-new"/>
-                                <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
-                            <set field="passwordReset" from="true"/>
-                        </then><else>
-                            <service-call name="org.moqui.impl.UserServices.increment#UserAccountFailedLogins"
-                                    in-map="[userId:userId]" transaction="force-new"/>
-                            <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/>
-                        </else></if>
+                    <!-- try the resetPassword first; honour password.@email-expire-hours; missing set date is expired -->
+                    <set field="resetStillValid" from="false" type="Boolean"/>
+                    <if condition="userAccount.resetPassword &amp;&amp; userAccount.resetPasswordSetDate">
+                        <set field="expireHours" from="ec.ecfi.confXmlRoot.first('user-facade').first('password').attribute('email-expire-hours')" default-value="48" type="Integer"/>
+                        <set field="resetExpireAt" from="new java.sql.Timestamp(userAccount.resetPasswordSetDate.time + (expireHours * 3600000L))"/>
+                        <if condition="!ec.user.nowTimestamp.after(resetExpireAt)"><set field="resetStillValid" from="true" type="Boolean"/></if>
                     </if>
+                    <script><![CDATA[
+                        def token = new org.apache.shiro.authc.UsernamePasswordToken((String) userAccount.username, (String) oldPassword)
+                        def matches = { account, String hash ->
+                            if (!hash) return false
+                            def saltSrc = account.passwordSalt ? new org.apache.shiro.lang.util.SimpleByteSource((String) account.passwordSalt) : null
+                            def info = saltSrc != null ?
+                                    new org.apache.shiro.authc.SimpleAuthenticationInfo(account.username, hash, saltSrc, "moquiRealm") :
+                                    new org.apache.shiro.authc.SimpleAuthenticationInfo(account.username, hash, "moquiRealm")
+                            return ec.ecfi.getCredentialsMatcher((String) account.passwordHashType, 'Y'.equals(account.passwordBase64)).doCredentialsMatch(token, info)
+                        }
+                        // a reset password does not wait for other attempts
+                        passwordReset = resetStillValid && matches(userAccount, (String) userAccount.resetPassword)
+                        passwordMatched = passwordReset || org.moqui.impl.util.LoginGate.oneByOne((String) userId) {
+                            // the account as it is now
+                            def enabledOut = ec.service.sync().name("org.moqui.impl.UserServices.check#UserAccountEnabled").parameter("userId", userId).call()
+                            def currentAccount = ec.entity.find("moqui.security.UserAccount").condition("userId", userId).useCache(false).one()
+                            if (enabledOut?.enabled && matches(currentAccount, (String) currentAccount.currentPassword)) return true
+                            ec.service.sync().name("org.moqui.impl.UserServices.increment#UserAccountFailedLogins")
+                                    .parameter("userId", userId).requireNewTransaction(true).call()
+                            return false
+                        }
+                    ]]></script>
+                    <if condition="!passwordMatched">
+                        <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
 
                     <if condition="secondFactorRequired">
                         <if condition="!code">
@@ -481,6 +477,7 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- send an email with the new password; template is always PASSWORD_RESET -->
             <service-call name="org.moqui.impl.EmailServices.send#EmailTemplate" async="true">
                 <field-map field-name="emailTemplateId" value="PASSWORD_RESET"/>
+                <field-map field-name="createEmailMessage" from="false"/>
                 <field-map field-name="toAddresses" from="userAccount.emailAddress"/>
                 <field-map field-name="bodyParameters" from="[userAccount:userAccount, resetPassword:resetPassword]"/>
             </service-call>
@@ -635,6 +632,32 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="countFailure" type="Boolean" default="false"><description>Set to true for a code used to login
                 or change a password: an invalid code counts as a failed login, and no code is valid while the account is
                 disabled. Not needed for a user verifying a new factor of their own.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="verified" type="Boolean"/>
+            <parameter name="factorId"/>
+        </out-parameters>
+        <actions>
+            <set field="verified" from="false"/>
+            <if condition="!countFailure">
+                <service-call name="org.moqui.impl.UserServices.check#UserAuthcFactorCode" in-map="context" out-map="context"/>
+                <return/>
+            </if>
+            <script>
+                checkOut = org.moqui.impl.util.LoginGate.oneByOne((String) userId) {
+                    ec.service.sync().name("org.moqui.impl.UserServices.check#UserAuthcFactorCode")
+                            .parameters([userId:userId, code:code, countFailure:true]).call() }
+            </script>
+            <set field="verified" from="checkOut?.verified ?: false"/>
+            <set field="factorId" from="checkOut?.factorId"/>
+        </actions>
+    </service>
+    <service verb="check" noun="UserAuthcFactorCode" authenticate="false" allow-remote="false">
+        <description>Internal, the work of validate#UserAuthcFactorCode</description>
+        <in-parameters>
+            <parameter name="userId" required="true"/>
+            <parameter name="code" required="true"/>
+            <parameter name="countFailure" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>
             <parameter name="verified" type="Boolean"/>
@@ -844,6 +867,7 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- send an email with the single use code -->
             <service-call name="org.moqui.impl.EmailServices.send#EmailTemplate" async="true">
                 <field-map field-name="emailTemplateId" value="SINGLE_USE_CODE"/>
+                <field-map field-name="createEmailMessage" from="false"/>
                 <field-map field-name="toAddresses" from="emailAddress"/>
                 <field-map field-name="bodyParameters" from="[code:createSuFactorOut.code,
                         thruDateString:ec.l10n.format(createSuFactorOut.thruDate, null)]"/>
@@ -881,6 +905,7 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- send an email with the single use code -->
             <service-call name="org.moqui.impl.EmailServices.send#EmailTemplate" async="true">
                 <field-map field-name="emailTemplateId" value="SINGLE_USE_CODE"/>
+                <field-map field-name="createEmailMessage" from="false"/>
                 <field-map field-name="toAddresses" from="emailAddress"/>
                 <field-map field-name="bodyParameters" from="[code:createSuFactorOut.code,
                         thruDateString:ec.l10n.format(createSuFactorOut.thruDate, null)]"/>

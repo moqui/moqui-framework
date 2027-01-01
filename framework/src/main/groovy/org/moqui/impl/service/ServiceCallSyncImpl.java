@@ -204,9 +204,18 @@ public class ServiceCallSyncImpl extends ServiceCallImpl implements ServiceCallS
 
         // always try to login the user if parameters are specified
         if (username != null && password != null && username.length() > 0 && password.length() > 0) {
+            // the calls of a list can share a transaction: one login per request
+            if (eci.getWeb() != null && eci.getWeb().getRequestParameters().get("_requestBodyJsonList") != null) {
+                if (ignorePreviousError) eci.messageFacade.popErrors();
+                eci.messageFacade.addError("A call in a list cannot have a username and password");
+                return null;
+            }
             userLoggedIn = eci.getUser().loginUser(username, password);
             // if user was not logged in we should already have an error message in place so just return
-            if (!userLoggedIn) return null;
+            if (!userLoggedIn) {
+                if (ignorePreviousError) eci.messageFacade.popErrors();
+                return null;
+            }
         }
 
         if (sd != null && "true".equals(sd.authenticate) && eci.userFacade.getUsername() == null && !eci.userFacade.getLoggedInAnonymous()) {

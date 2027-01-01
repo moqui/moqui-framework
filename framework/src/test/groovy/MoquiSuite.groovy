@@ -30,7 +30,7 @@ import org.moqui.context.ExecutionContext
         SecurityAccessControlTests.class, SecurityAuthnTests.class, SecurityInjectionTests.class,
         SecurityMisconfigTests.class, SecurityCryptoTests.class, SecurityIntegrityTests.class,
         SecurityLoggingTests.class, SecurityErrorTests.class, SecurityHandshakeTests.class,
-        SecurityTarpitTests.class])
+        SecurityTarpitTests.class, FacadeFixTests.class])
 class MoquiSuite {
     @AfterAll
     static void destroyMoqui() {

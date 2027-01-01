@@ -282,6 +282,7 @@ task getPostgresJdbc {
         // Get the latest version from Maven repository
         def metadataUrl = 'https://repo1.maven.org/maven2/org/postgresql/postgresql/maven-metadata.xml'
         def metadataFile = file("${buildDir}/postgresql-maven-metadata.xml")
+        metadataFile.parentFile.mkdirs()
         ant.get(src: metadataUrl, dest: metadataFile)
         def metadata = new XmlSlurper().parse(metadataFile)
         def latestVersion = metadata.versioning.latest.text()
@@ -309,6 +310,7 @@ task getMySqlJdbc {
         // Get the latest version from Maven repository
         def metadataUrl = 'https://repo1.maven.org/maven2/com/mysql/mysql-connector-j/maven-metadata.xml'
         def metadataFile = file("${buildDir}/mysql-connector-j-maven-metadata.xml")
+        metadataFile.parentFile.mkdirs()
         ant.get(src: metadataUrl, dest: metadataFile)
         def metadata = new XmlSlurper().parse(metadataFile)
         def latestVersion = metadata.versioning.latest.text()

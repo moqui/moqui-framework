@@ -260,7 +260,7 @@ class ScreenRenderImpl implements ScreenRender {
             responseMap.put("screenUrl", pathWithParams)
             // send it
             ec.web.sendJsonResponse(responseMap)
-            if (logger.isInfoEnabled()) logger.info("Transition ${screenUrlInfo.getFullPathNameList().join("/")}${renderStartTime != null ? ' in ' + (System.currentTimeMillis() - renderStartTime) + 'ms' : ''}, JSON redirect to: ${pathWithParams}")
+            if (logger.isInfoEnabled()) logger.info("Transition ${screenUrlInfo.getFullPathNameList().join("/")}${renderStartTime != null ? ' in ' + (System.currentTimeMillis() - renderStartTime) + 'ms' : ''}, JSON redirect to: ${pathWithParams.takeWhile { it != '?' }.replaceAll('\\p{Cntrl}', '_')}")
             return true
         } else {
             return false
@@ -593,7 +593,7 @@ class ScreenRenderImpl implements ScreenRender {
                         fullUrl += ps.toString()
                     }
                     // NOTE: even if transition extension is json still send redirect when we just have a plain url
-                    if (logger.isInfoEnabled()) logger.info("Transition ${screenUrlInfo.getFullPathNameList().join("/")} in ${System.currentTimeMillis() - renderStartTime}ms, redirecting to plain URL: ${fullUrl}")
+                    if (logger.isInfoEnabled()) logger.info("Transition ${screenUrlInfo.getFullPathNameList().join("/")} in ${System.currentTimeMillis() - renderStartTime}ms, redirecting to plain URL: ${fullUrl.takeWhile { it != '?' }.replaceAll('\\p{Cntrl}', '_')}")
                     if (!sendJsonRedirect(fullUrl)) {
                         sendHttpRedirect(fullUrl)
                     }
@@ -631,7 +631,7 @@ class ScreenRenderImpl implements ScreenRender {
 
                     if (!sendJsonRedirect(fullUrl, renderStartTime)) {
                         String fullUrlString = fullUrl.getUrlWithParams(screenUrlInfo.targetTransitionExtension)
-                        if (logger.isInfoEnabled()) logger.info("Transition ${screenUrlInfo.getFullPathNameList().join("/")} in ${System.currentTimeMillis() - renderStartTime}ms, redirecting to screen path URL: ${fullUrlString}")
+                        if (logger.isInfoEnabled()) logger.info("Transition ${screenUrlInfo.getFullPathNameList().join("/")} in ${System.currentTimeMillis() - renderStartTime}ms, redirecting to screen path URL: ${fullUrlString.takeWhile { it != '?' }.replaceAll('\\p{Cntrl}', '_')}")
                         sendHttpRedirect(fullUrlString)
                     }
                 }
@@ -666,6 +666,10 @@ class ScreenRenderImpl implements ScreenRender {
             if (isBinary) {
                 if (response != null) {
                     this.outputContentType = fileContentType
+                    // the character encoding was set before the sub-content type was known, and gets appended to
+                    // the Content-Type as a charset parameter; binary content has no charset, and the parameter
+                    // breaks strict client checks (WebAssembly requires exactly 'application/wasm')
+                    try { response.setCharacterEncoding((String) null) } catch (Throwable t) { logger.warn("Could not clear character encoding for binary content ${fileResourceRef.location}: ${t.toString()}") }
                     response.setContentType(this.outputContentType)
                     // static binary, tell the browser to cache it
                     if (webappInfo != null) {
@@ -749,7 +753,8 @@ class ScreenRenderImpl implements ScreenRender {
             doActualRender()
             if (response != null && logger.isInfoEnabled()) {
                 Map<String, Object> reqParms = web?.getRequestParameters()
-                logger.info("${screenUrlInfo.getFullPathNameList().join("/")} ${reqParms != null && reqParms.size() > 0 ? reqParms : '[]'} in ${(System.currentTimeMillis()-renderStartTime)}ms (${response.getContentType()}) session ${request.session.id}")
+                String parmText = ContextJavaUtil.ArtifactHitInfo.parametersForLog(reqParms)
+                logger.info("${screenUrlInfo.getFullPathNameList().join("/").replaceAll("\\p{Cntrl}", "_")} ${parmText} in ${(System.currentTimeMillis()-renderStartTime)}ms (${response.getContentType()}) session ${request.session.id}")
             }
         }
     }

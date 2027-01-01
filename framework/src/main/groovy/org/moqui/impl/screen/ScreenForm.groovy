@@ -31,6 +31,8 @@ import org.moqui.util.CollectionUtilities
 import org.moqui.util.ContextStack
 import org.moqui.util.MNode
 import org.moqui.util.ObjectUtilities
+import org.moqui.util.StringUtilities
+import org.moqui.util.WebUtilities
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
@@ -2441,6 +2443,8 @@ class ScreenForm {
             String cronSelected = (String) cs.getByString("cronSelected")
 
             if (!screenPath) { ec.messageFacade.addError("Screen Path not specified, not scheduling saved find with ID ${formListFindId}"); return formListFindId }
+            if (!StringUtilities.pathStringToList(screenPath, 0).every({ WebUtilities.isPlainPathElement(it) })) {
+                ec.messageFacade.addError("Screen Path not valid, not scheduling saved find with ID ${formListFindId}"); return formListFindId }
             if (!cronSelected) { ec.messageFacade.addError("Cron Schedule not specified, not scheduling saved find with ID ${formListFindId}"); return formListFindId }
 
             // NOTE: description is user input, render#ScheduledScreen only replaces the date in this and does not expand it

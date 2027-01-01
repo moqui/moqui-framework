@@ -256,6 +256,10 @@ class MoquiContextListener implements ServletContextListener {
             if (!originAllowed(request)) {
                 throw new IllegalStateException("WebSocket Origin not allowed")
             }
+            // the shell is only for a page of this host, whatever is in webapp.@allow-origins
+            if (GroovyShellEndpoint.class.isAssignableFrom(config.getEndpointClass()) && isOtherSite(ecfi, webappName, request)) {
+                throw new IllegalStateException("WebSocket Origin not allowed for Groovy Shell")
+            }
             config.getUserProperties().put("handshakeRequest", request)
             config.getUserProperties().put("httpSession", request.getHttpSession())
             config.getUserProperties().put("executionContextFactory", ecfi)
@@ -268,6 +272,15 @@ class MoquiContextListener implements ServletContextListener {
             String host = firstHeader(request, "Host")
             return org.moqui.util.WebUtilities.webSocketOriginAllowed(origin, host,
                     wi?.allowOriginSet, wi?.httpHost, wi?.httpsHost)
+        }
+
+        static boolean isOtherSite(ExecutionContextFactoryImpl ecfi, String webappName, HandshakeRequest request) {
+            String origin = firstHeader(request, "Origin")
+            String host = firstHeader(request, "Host")
+            // the configured hosts of the webapp are this site too, for a proxy that changes the Host header
+            WebappInfo wi = webappName ? ecfi.getWebappInfo(webappName) : null
+            if (origin && org.moqui.util.WebUtilities.webSocketOriginAllowed(origin, host, null, wi?.httpHost, wi?.httpsHost)) return false
+            return org.moqui.util.WebUtilities.isOtherSite(firstHeader(request, "Sec-Fetch-Site"), origin, host)
         }
 
         static String firstHeader(HandshakeRequest request, String name) {

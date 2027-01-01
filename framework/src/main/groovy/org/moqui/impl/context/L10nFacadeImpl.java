@@ -31,7 +31,10 @@ import java.sql.Date;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.util.*;
+import java.util.regex.Pattern;
 
+import org.moqui.context.WebFacade;
+import jakarta.servlet.http.HttpServletRequest;
 import org.apache.commons.validator.routines.BigDecimalValidator;
 import org.apache.commons.validator.routines.CalendarValidator;
 
@@ -365,8 +368,32 @@ public class L10nFacadeImpl implements L10nFacade {
         return calendarValidator.format(input, format, locale, tz);
     }
 
+    /** A machine number as JSON clients send it: optional sign, digits with at most one '.', an optional exponent,
+        no grouping (23.99, -7, 1e-7). */
+    private final static Pattern plainNumberPattern = Pattern.compile("[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?");
+    /** A request of a JSON client (REST or JSON-RPC), not from a Moqui screen */
+    private boolean isJsonClientRequest() {
+        WebFacade web = eci.getWeb();
+        HttpServletRequest request = web != null ? web.getRequest() : null;
+        String path = request != null ? request.getRequestURI() : null;
+        if (path == null) return false;
+        String contextPath = request.getContextPath();
+        if (contextPath != null && !contextPath.isEmpty() && path.startsWith(contextPath))
+            path = path.substring(contextPath.length());
+        return path.startsWith("/rest/") || path.startsWith("/rpc/");
+    }
     @Override public BigDecimal parseNumber(String input, String format) {
-        return bigDecimalValidator.validate(input, format, getLocale()); }
+        // the locale of the user would make '.' of a JSON client a grouping separator (de, nl, es: 23.99 -> 2399) or stop
+        // at it (fr: 23). Screens show numbers formatted for the locale (1.234 for 1234 in de) and code may read them back,
+        // so all other calls keep the locale parsing.
+        if ((format == null || format.isEmpty()) && input != null && isJsonClientRequest() &&
+                plainNumberPattern.matcher(input.trim()).matches()) {
+            try { return reasonableNumber(new BigDecimal(input.trim())); } catch (NumberFormatException e) { return null; }
+        }
+        return reasonableNumber(bigDecimalValidator.validate(input, format, getLocale())); }
+    /** Null for a number like 1E99999999: a few characters, and minutes to calculate with or to write out. */
+    private static BigDecimal reasonableNumber(BigDecimal number) {
+        return number != null && ContextJavaUtil.isExtremeNumber(number) ? null : number; }
     @Override public String formatNumber(Number input, String format, Locale locale) {
         if (locale == null) locale = getLocale();
         if (format == null || format.isEmpty()) {

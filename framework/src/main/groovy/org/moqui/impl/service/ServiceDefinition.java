@@ -22,6 +22,7 @@ import org.moqui.context.ArtifactExecutionInfo;
 import org.moqui.entity.EntityList;
 import org.moqui.entity.EntityValue;
 import org.moqui.impl.actions.XmlAction;
+import org.moqui.impl.context.ContextJavaUtil;
 import org.moqui.impl.context.ExecutionContextImpl;
 import org.moqui.impl.entity.EntityDefinition;
 import org.moqui.service.ServiceException;
@@ -498,6 +499,11 @@ public class ServiceDefinition {
                 // if required and still empty (nothing from default), complain
                 if (parameterIsEmpty && validate && parameterInfo.required)
                     eci.messageFacade.addValidationError(null, namePrefix + parameterName, serviceName, eci.getL10n().localize("Field cannot be empty"), null);
+            }
+            if (parameterValue instanceof BigDecimal && ContextJavaUtil.isExtremeNumber((BigDecimal) parameterValue)) {
+                eci.messageFacade.addValidationError(null, namePrefix + parameterName, serviceName, eci.getL10n().localize("Number is too large or too small"), null);
+                parameterValue = null;
+                parameterIsEmpty = true;
             }
             // NOTE: not else because parameterIsEmpty may be changed
             if (!parameterIsEmpty) {

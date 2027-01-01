@@ -215,6 +215,89 @@ and clarifies security details that have been more scattered and less formal.
     Codec/IO/Logging/Validator/Collections4, commons-fileupload2 M5, and
     JUnit 6.1.3
 
+### Upgrade notes: behavior and permissions in the last changes before this release
+
+Framework and Tools:
+
+- REST: a call to `/rest/s1` is committed before the response is sent, so a read right after a write
+  sees the new data. A list of calls is all or nothing: an error in one undoes the others. A service with
+  `transaction="ignore"` called this way has no transaction around it.
+- Without a login a REST path takes one call, not a JSON list of them, and JSON-RPC takes no batch.
+- For `/rest/` and `/rpc/` numbers in text are read the same for all locales: `1.234` is always
+  1.234. Extremely large numbers (an exponent over 1000) are refused.
+- `/actions` is not available for screens that need no login.
+- After a form error passwords, card numbers and security codes are not kept and are to be entered again.
+  In the log sensitive request parameters are `***`, long values are cut.
+- Attempts to log in to the same account run one at a time, on each server. SMTP login (SubEtha,
+  disabled by default) uses the same checks as other logins, and counts failed ones.
+- The `/groovysh` WebSocket is only for pages of the same host, also if another is in
+  `webapp.@allow-origins`. A `/notws` WebSocket without a login is closed.
+- `/status` is empty for a request through a proxy until `webapp_client_ip_header` is set. New property
+  `webapp_trusted_proxies` (`webapp.@trusted-proxies`): the addresses of your proxies. With it the client IP
+  header is only used from those, and the client is the last address in it that is not one of them.
+- `put#EntitySyncData` and `get#EntitySyncData` are for records only: a service in the data is an error, and
+  login fields of `UserAccount` are left out. Set `entity_sync_user_accounts` to true to sync user accounts.
+- Login as another user is refused for an account in a `user_privileged_groups` group by a user not in it.
+- Mails with a reset password or an authentication code are not saved as `EmailMessage`.
+- Wiki and `dbresource://` lookups see changes at once, with a few more queries. Saving a wiki page without its
+  type does not move it. `wasm` and `mjs` files have their MIME type.
+- `html_title`, `html_keywords` and `html_description` are text, encoded when rendered, and only come from
+  actions. An add-on with its own root screen should do the same.
+
+User groups:
+
+- A user adds others to groups the user is in. With the `ADMIN_PASSWORD` permission also to other groups, except those
+  in `user_privileged_groups`. New property `user_application_admin_groups` (default `MarbleErpAdmin,
+  POP_COMMERCE_ADMIN,HIVE_MIND_ADMIN`): a member adds users to groups of the same type, and their login fields are changed by a
+  member or a user with `ADMIN_PASSWORD`. Add administrator groups of your own applications.
+
+Mantle, SimpleScreens and applications:
+
+- New permissions `CONTACT_TRUST_UPDATE` (trust level of an address), `ASSET_COST_UPDATE` (update of asset cost and owner,
+  also in bulk) and `PROJECT_COST_VIEW` (costs and profit of projects). Without them the change is refused, and the costs are
+  not shown. They are in the `seed-initial` data, which is not loaded in an upgrade. For an existing database load these
+  records, without those for groups you don't have:
+
+  ```xml
+  <entity-facade-xml type="seed-initial">
+      <moqui.security.UserPermission userPermissionId="CONTACT_TRUST_UPDATE" description="Change Trust Level of Contact Information"/>
+      <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="CONTACT_TRUST_UPDATE" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="MarbleErpAdmin" userPermissionId="CONTACT_TRUST_UPDATE" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="POP_COMMERCE_ADMIN" userPermissionId="CONTACT_TRUST_UPDATE" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="PopcAdminPurchasing" userPermissionId="CONTACT_TRUST_UPDATE" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="PopcAdminPurchasingSup" userPermissionId="CONTACT_TRUST_UPDATE" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="PopcAdminSales" userPermissionId="CONTACT_TRUST_UPDATE" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="PopcAdminSalesSup" userPermissionId="CONTACT_TRUST_UPDATE" fromDate="0"/>
+      <moqui.security.UserPermission userPermissionId="ASSET_COST_UPDATE" description="Update Cost of Received Assets (posts accounting transactions again)"/>
+      <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ASSET_COST_UPDATE" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="MarbleErpAdmin" userPermissionId="ASSET_COST_UPDATE" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="POP_COMMERCE_ADMIN" userPermissionId="ASSET_COST_UPDATE" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="PopcAdminAccounting" userPermissionId="ASSET_COST_UPDATE" fromDate="0"/>
+      <moqui.security.UserPermission userPermissionId="PROJECT_COST_VIEW" description="View Costs and Profit of Projects"/>
+      <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="PROJECT_COST_VIEW" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="MarbleErpAdmin" userPermissionId="PROJECT_COST_VIEW" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="POP_COMMERCE_ADMIN" userPermissionId="PROJECT_COST_VIEW" fromDate="0"/>
+      <moqui.security.UserGroupPermission userGroupId="HIVE_MIND_ADMIN" userPermissionId="PROJECT_COST_VIEW" fromDate="0"/>
+  </entity-facade-xml>
+  ```
+- Changing the account of another user needs `ADMIN_PASSWORD` or `PARTY_PRIVATE_ADMIN`, whatever the value of
+  `mantle_party_private_check`. Finding rates needs `TIME_ENTRY_RATE`, also to set rate fields of a time entry.
+- Status, return and invoice fields are ignored in a direct call of `update#OrderPart`, `create#ShipmentItem` and
+  `update#ShipmentItem`; use the services for a status change, invoice or return.
+- A payment that goes from Delivered to Declined is no longer applied to invoices and its posting is reversed, for cards too.
+  A payment is posted only when Delivered or Confirmed.
+- Bank files: nothing is sent for an ended or moved account, and a notice of change does not change the status of the payment.
+- Returns: no more is received than authorized, with a message for the rest. When part of an item is received by itself, with
+  `receive#ReturnItem`, there is a new item for the rest. A delivered return shipment still completes the return.
+- Cancel or reject of an order leaves parts as they are that are completed, cancelled or rejected.
+- A shipment is not cancelled with its receipts when they are on an invoice or the return has its response.
+- `issue#Asset` and `move#AssetReservation` need an asset of the same product. Accounting settings are only for internal
+  organizations. A cloned product has its own content files.
+- New property `mantle_record_access_check`, for users with the user or active organization entity filters: records named in
+  a service called directly from a screen or REST that the filters hide from the user.
+  - `log` (default in 4.0.x): the service runs, and there is a line in the log with the user, service and records
+  - `refuse`: the service is refused. Before using it look in the log for `Record not in the organizations of the user`.
+
 ### XML Screen transition authorization
 
 - Added `transition.@authz-action` (`view`, `create`, `update`, `delete`, `all`).
@@ -350,8 +433,8 @@ and clarifies security details that have been more scattered and less formal.
 - Changes to user accounts from a screen or REST are for the user's own profile, or need the
   `ADMIN_PASSWORD` permission. Services that call the account services are not affected.
 - Login fields of an account in one of the `user_privileged_groups` are changed by the user of
-  the account or a member of that group. Add administrator groups of your own and of the
-  applications you use (like `MarbleErpAdmin` and `POP_COMMERCE_ADMIN`) to this property. When
+  the account or a member of that group. For administrator groups of applications see
+  `user_application_admin_groups` above. When
   no member of a group is left to do it, change such an account with a data load.
 - POP Commerce, POP REST Store and My Account use the party and user of the session, and the
   records of that party: addresses, phone numbers, payment methods, the cart in the session,
