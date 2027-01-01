@@ -586,9 +586,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:enumeration value="select"/>
             </xs:restriction></xs:simpleType>
         </xs:attribute>
-        <xs:attribute name="encode" type="boolean" default="false">
+        <xs:attribute name="encode" type="boolean" default="true">
             <xs:annotation><xs:documentation>
-                If true text will be encoded so that it does not interfere with markup of the target output.
+                If true text will be encoded so that it does not interfere with markup of the target output, and the
+                text that the transition answers with after an edit is shown as text. Use false only for text that is
+                HTML and comes from a trusted source.
 
                 For example, if output is HTML then data presented will be HTML encoded so that all
                 HTML-specific characters are escaped.
